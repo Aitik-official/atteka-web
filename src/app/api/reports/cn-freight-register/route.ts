@@ -3,7 +3,6 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { Consignment } from "@/models/Consignment";
 import { CustomerBill } from "@/models/CustomerBill";
 import { TripSheet } from "@/models/TripSheet";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -248,35 +247,11 @@ export async function GET(req: NextRequest) {
     for (const b of bills as any[]) {
       for (const dn of b.consignments || []) billByDocket.set(String(dn).toUpperCase(), b);
     }
-    for (const b of memoryStore.bills || []) {
-      for (const dn of b.consignments || []) {
-        const key = String(dn).toUpperCase();
-        if (!billByDocket.has(key)) billByDocket.set(key, b);
-      }
-    }
 
     const tripByNo = new Map<string, any>();
     for (const t of trips as any[]) tripByNo.set(String(t.tripSheetNo || "").toUpperCase(), t);
-    for (const t of memoryStore.tripSheets || []) {
-      const key = String(t.tripSheetNo || "").toUpperCase();
-      if (key && !tripByNo.has(key)) tripByNo.set(key, t);
-    }
 
-    const byDocket = new Map<string, any>();
-    for (const c of consignments as any[]) {
-      byDocket.set(String(c.docketNo || "").toUpperCase(), c);
-    }
-    for (const m of memoryStore.getConsignments()) {
-      const key = String(m.docketNo || "").toUpperCase();
-      if (!key) continue;
-      const existing = byDocket.get(key);
-      if (!existing) byDocket.set(key, m);
-      else if (Object.prototype.hasOwnProperty.call(m, "podUrl")) {
-        byDocket.set(key, { ...existing, ...m, podUrl: m.podUrl });
-      }
-    }
-
-    const rows = Array.from(byDocket.values())
+    const rows = (consignments as any[])
       .map((c) => mapRow(c, billByDocket, tripByNo))
       .filter((r) => matchesFilters(r, from, to, transportMode, bookingBranch, billingParty, billingBranch));
 
@@ -286,26 +261,7 @@ export async function GET(req: NextRequest) {
       data: rows,
       source: "mongodb"
     });
-  } catch {
-    const billByDocket = new Map<string, any>();
-    for (const b of memoryStore.bills || []) {
-      for (const dn of b.consignments || []) billByDocket.set(String(dn).toUpperCase(), b);
-    }
-    const tripByNo = new Map<string, any>();
-    for (const t of memoryStore.tripSheets || []) {
-      tripByNo.set(String(t.tripSheetNo || "").toUpperCase(), t);
-    }
-
-    const rows = memoryStore
-      .getConsignments()
-      .map((c) => mapRow(c, billByDocket, tripByNo))
-      .filter((r) => matchesFilters(r, from, to, transportMode, bookingBranch, billingParty, billingBranch));
-
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      data: rows,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load report" }, { status: 500 });
   }
 }

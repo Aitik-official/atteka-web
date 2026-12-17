@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { CustomerBill } from "@/models/CustomerBill";
 import { Consignment } from "@/models/Consignment";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -225,20 +224,10 @@ export async function GET(req: NextRequest) {
       query.billType = new RegExp(billType.replace(/^-+|-+$/g, ""), "i");
     }
 
-    const bills = await CustomerBill.find(query).sort({ billDate: -1, createdAt: -1 }).lean();
-    const byBillNo = new Map<string, any>();
-    for (const b of bills as any[]) {
-      byBillNo.set(String(b.billNumber || "").toUpperCase(), b);
-    }
-    for (const m of memoryStore.bills || []) {
-      const key = String(m.billNumber || "").toUpperCase();
-      if (key && !byBillNo.has(key)) byBillNo.set(key, m);
-    }
-
-    const allBills = Array.from(byBillNo.values());
+    const allBills = await CustomerBill.find(query).sort({ billDate: -1, createdAt: -1 }).lean();
     const docketNos = [
       ...new Set(
-        allBills.flatMap((b) =>
+        (allBills as any[]).flatMap((b) =>
           (b.consignments || []).map((d: any) => String(d).toUpperCase()).filter(Boolean)
         )
       )
@@ -249,12 +238,8 @@ export async function GET(req: NextRequest) {
       const cns = await Consignment.find({ docketNo: { $in: docketNos } }).lean().catch(() => []);
       for (const c of cns as any[]) cnByDocket.set(String(c.docketNo || "").toUpperCase(), c);
     }
-    for (const m of memoryStore.getConsignments()) {
-      const key = String(m.docketNo || "").toUpperCase();
-      if (key && !cnByDocket.has(key)) cnByDocket.set(key, m);
-    }
 
-    const rows = allBills
+    const rows = (allBills as any[])
       .flatMap((b: any) => mapRows(b, cnByDocket).map((r: any) => ({ row: r, bill: b })))
       .filter(({ row, bill }: any) =>
         matchesFilters(row, bill, from, to, billingBranch, collectionBranch, billingParty, billType)
@@ -267,24 +252,7 @@ export async function GET(req: NextRequest) {
       data: rows,
       source: "mongodb"
     });
-  } catch {
-    const cnByDocket = new Map<string, any>();
-    for (const m of memoryStore.getConsignments()) {
-      const key = String(m.docketNo || "").toUpperCase();
-      if (key) cnByDocket.set(key, m);
-    }
-    const rows = (memoryStore.bills || [])
-      .flatMap((b: any) => mapRows(b, cnByDocket).map((r: any) => ({ row: r, bill: b })))
-      .filter(({ row, bill }: any) =>
-        matchesFilters(row, bill, from, to, billingBranch, collectionBranch, billingParty, billType)
-      )
-      .map(({ row }: any) => row);
-
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      data: rows,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load report" }, { status: 500 });
   }
 }

@@ -150,7 +150,6 @@ export default function ScanPodReportPage() {
       setSearch("");
       setHasGenerated(true);
       setFilterOpen(false);
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
     } catch {
       toast.error("Failed to load Scan Pod Report");
     } finally {

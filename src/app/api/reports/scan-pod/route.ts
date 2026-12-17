@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Consignment } from "@/models/Consignment";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -135,22 +134,8 @@ export async function GET(req: NextRequest) {
     }
 
     const consignments = await Consignment.find(query).sort({ bookingDate: -1, createdAt: -1 }).lean();
-    const byDocket = new Map<string, any>();
-    for (const c of consignments as any[]) {
-      byDocket.set(String(c.docketNo || "").toUpperCase(), c);
-    }
-    for (const m of memoryStore.getConsignments()) {
-      const key = String(m.docketNo || "").toUpperCase();
-      if (!key) continue;
-      const existing = byDocket.get(key);
-      if (!existing) {
-        byDocket.set(key, m);
-      } else if (Object.prototype.hasOwnProperty.call(m, "podUrl")) {
-        byDocket.set(key, { ...existing, ...m, podUrl: m.podUrl });
-      }
-    }
 
-    const rows = Array.from(byDocket.values())
+    const rows = (consignments as any[])
       .map(mapRow)
       .filter((r) => matchesFilters(r, from, to, branch, party, podStatus));
 
@@ -160,17 +145,7 @@ export async function GET(req: NextRequest) {
       data: rows,
       source: "mongodb"
     });
-  } catch {
-    const rows = memoryStore
-      .getConsignments()
-      .map(mapRow)
-      .filter((r) => matchesFilters(r, from, to, branch, party, podStatus));
-
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      data: rows,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load scan POD report" }, { status: 500 });
   }
 }

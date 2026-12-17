@@ -2,7 +2,6 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { TripSheet } from "@/models/TripSheet";
 import { TripSettlement } from "@/models/TripSettlement";
 import { CompanyAdvancePayment } from "@/models/CompanyAdvancePayment";
-import { memoryStore } from "@/lib/memoryStore";
 
 function toIso(d?: Date | string | null) {
   if (!d) return "";
@@ -141,56 +140,34 @@ function mapAdvanceLine(a: any): SettlementAdvanceLine {
 
 async function settledTripsheetNos(): Promise<Set<string>> {
   const set = new Set<string>();
-  try {
-    await connectToDatabase();
-    const rows = await TripSettlement.find({ status: "SETTLED" }).select("tripsheetNo documentNo").lean();
-    for (const r of rows as any[]) {
-      const a = String(r.tripsheetNo || "").toUpperCase();
-      const b = String(r.documentNo || "").toUpperCase();
-      if (a) set.add(a);
-      if (b) set.add(b);
-    }
-  } catch {
-    for (const r of memoryStore.tripSettlements || []) {
-      if (String(r.status || "").toUpperCase() !== "SETTLED") continue;
-      const a = String(r.tripsheetNo || "").toUpperCase();
-      const b = String(r.documentNo || "").toUpperCase();
-      if (a) set.add(a);
-      if (b) set.add(b);
-    }
+  await connectToDatabase();
+  const rows = await TripSettlement.find({ status: "SETTLED" }).select("tripsheetNo documentNo").lean();
+  for (const r of rows as any[]) {
+    const a = String(r.tripsheetNo || "").toUpperCase();
+    const b = String(r.documentNo || "").toUpperCase();
+    if (a) set.add(a);
+    if (b) set.add(b);
   }
   return set;
 }
 
 async function loadAdvancesForTrip(tripsheetNo: string): Promise<SettlementAdvanceLine[]> {
   const no = tripsheetNo.toUpperCase();
-  try {
-    await connectToDatabase();
-    const rows = await CompanyAdvancePayment.find({
-      status: { $ne: "CANCELLED" },
-      $or: [{ tripsheetNo: no }, { documentNo: { $regex: no, $options: "i" } }]
-    })
-      .sort({ documentDate: 1 })
-      .lean();
-    return (rows as any[])
-      .filter(
-        (r) =>
-          (String(r.tripsheetNo || "").toUpperCase() === no ||
-            String(r.documentNo || "").toUpperCase().includes(no)) &&
-          isTripAdvanceRow(r)
-      )
-      .map(mapAdvanceLine);
-  } catch {
-    return (memoryStore.companyAdvances || [])
-      .filter(
-        (r) =>
-          String(r.status || "").toUpperCase() !== "CANCELLED" &&
-          (String(r.tripsheetNo || "").toUpperCase() === no ||
-            String(r.documentNo || "").toUpperCase().includes(no)) &&
-          isTripAdvanceRow(r)
-      )
-      .map(mapAdvanceLine);
-  }
+  await connectToDatabase();
+  const rows = await CompanyAdvancePayment.find({
+    status: { $ne: "CANCELLED" },
+    $or: [{ tripsheetNo: no }, { documentNo: { $regex: no, $options: "i" } }]
+  })
+    .sort({ documentDate: 1 })
+    .lean();
+  return (rows as any[])
+    .filter(
+      (r) =>
+        (String(r.tripsheetNo || "").toUpperCase() === no ||
+          String(r.documentNo || "").toUpperCase().includes(no)) &&
+        isTripAdvanceRow(r)
+    )
+    .map(mapAdvanceLine);
 }
 
 export async function listPendingTripsForSettlement(opts: {
@@ -206,68 +183,39 @@ export async function listPendingTripsForSettlement(opts: {
   const to = opts.to ? new Date(opts.to) : null;
   if (to) to.setHours(23, 59, 59, 999);
 
-  let sheets: any[] = [];
-  try {
-    await connectToDatabase();
-    const q: any = { status: { $nin: ["CANCELLED"] } };
-    if (doc) {
-      q.$or = [
-        { tripSheetNo: { $regex: doc, $options: "i" } },
-        { manualTripSheetNo: { $regex: doc, $options: "i" } },
-        { manualPdcNo: { $regex: doc, $options: "i" } }
-      ];
-    }
-    if (vehicle && vehicle !== "SHOW ALL") q.vehicleNo = vehicle;
-    if (from || to) {
-      q.tripDate = {};
-      if (from) q.tripDate.$gte = from;
-      if (to) q.tripDate.$lte = to;
-    }
-    sheets = await TripSheet.find(q).sort({ tripDate: -1 }).limit(200).lean();
-  } catch {
-    sheets = (Array.isArray(memoryStore.tripSheets) ? memoryStore.tripSheets : []).filter((ts: any) => {
-      if (String(ts.status || "").toUpperCase() === "CANCELLED") return false;
-      const no = String(ts.tripSheetNo || "").toUpperCase();
-      if (doc && !no.includes(doc) && !String(ts.manualTripSheetNo || "").toUpperCase().includes(doc)) {
-        return false;
-      }
-      if (vehicle && vehicle !== "SHOW ALL" && String(ts.vehicleNo || "").toUpperCase() !== vehicle) {
-        return false;
-      }
-      const d = new Date(ts.tripDate || Date.now());
-      if (from && d < from) return false;
-      if (to && d > to) return false;
-      return true;
-    });
+  await connectToDatabase();
+  const q: any = { status: { $nin: ["CANCELLED"] } };
+  if (doc) {
+    q.$or = [
+      { tripSheetNo: { $regex: doc, $options: "i" } },
+      { manualTripSheetNo: { $regex: doc, $options: "i" } },
+      { manualPdcNo: { $regex: doc, $options: "i" } }
+    ];
   }
+  if (vehicle && vehicle !== "SHOW ALL") q.vehicleNo = vehicle;
+  if (from || to) {
+    q.tripDate = {};
+    if (from) q.tripDate.$gte = from;
+    if (to) q.tripDate.$lte = to;
+  }
+  const sheets = await TripSheet.find(q).sort({ tripDate: -1 }).limit(200).lean();
 
   const pending = sheets.filter((ts) => !settled.has(String(ts.tripSheetNo || "").toUpperCase()));
   const nos = pending.map((ts) => String(ts.tripSheetNo || "").toUpperCase()).filter(Boolean);
 
   // Batch-load advances for listed trips (avoid N+1)
   const advByTrip = new Map<string, number>();
-  try {
-    await connectToDatabase();
-    const advRows = await CompanyAdvancePayment.find({
-      status: { $ne: "CANCELLED" },
-      tripsheetNo: { $in: nos }
-    })
-      .select("tripsheetNo documentNo amount remark payMode")
-      .lean();
-    for (const a of advRows as any[]) {
-      if (!isTripAdvanceRow(a)) continue;
-      const key = String(a.tripsheetNo || "").toUpperCase();
-      if (!key) continue;
-      advByTrip.set(key, (advByTrip.get(key) || 0) + (Number(a.amount) || 0));
-    }
-  } catch {
-    for (const a of memoryStore.companyAdvances || []) {
-      if (String(a.status || "").toUpperCase() === "CANCELLED") continue;
-      if (!isTripAdvanceRow(a)) continue;
-      const key = String(a.tripsheetNo || "").toUpperCase();
-      if (!nos.includes(key)) continue;
-      advByTrip.set(key, (advByTrip.get(key) || 0) + (Number(a.amount) || 0));
-    }
+  const advRows = await CompanyAdvancePayment.find({
+    status: { $ne: "CANCELLED" },
+    tripsheetNo: { $in: nos }
+  })
+    .select("tripsheetNo documentNo amount remark payMode")
+    .lean();
+  for (const a of advRows as any[]) {
+    if (!isTripAdvanceRow(a)) continue;
+    const key = String(a.tripsheetNo || "").toUpperCase();
+    if (!key) continue;
+    advByTrip.set(key, (advByTrip.get(key) || 0) + (Number(a.amount) || 0));
   }
 
   return pending.map((ts) => {
@@ -281,23 +229,14 @@ export async function getSettlementDetail(tripsheetNo: string): Promise<Settleme
   const no = String(tripsheetNo || "").trim().toUpperCase();
   if (!no) return null;
 
-  let ts: any = null;
-  try {
-    await connectToDatabase();
-    ts = await TripSheet.findOne({
-      $or: [
-        { tripSheetNo: no },
-        { manualTripSheetNo: no },
-        { manualPdcNo: no }
-      ]
-    }).lean();
-  } catch {
-    ts = (Array.isArray(memoryStore.tripSheets) ? memoryStore.tripSheets : []).find(
-      (t: any) =>
-        String(t.tripSheetNo || "").toUpperCase() === no ||
-        String(t.manualTripSheetNo || "").toUpperCase() === no
-    );
-  }
+  await connectToDatabase();
+  const ts = await TripSheet.findOne({
+    $or: [
+      { tripSheetNo: no },
+      { manualTripSheetNo: no },
+      { manualPdcNo: no }
+    ]
+  }).lean();
   if (!ts) return null;
 
   const advances = await loadAdvancesForTrip(String(ts.tripSheetNo || no).toUpperCase());
@@ -435,64 +374,37 @@ export async function finalizeTripSettlement(body: any) {
     preparedBy: String(body.preparedBy || "AL002").trim()
   };
 
-  let saved: any;
-  try {
-    await connectToDatabase();
-    saved = await TripSettlement.findOneAndUpdate(
-      { documentNo },
-      { $set: record },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
+  await connectToDatabase();
+  const saved = await TripSettlement.findOneAndUpdate(
+    { documentNo },
+    { $set: record },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  );
 
-    await TripSheet.updateOne(
-      { tripSheetNo: tripsheetNo },
+  await TripSheet.updateOne(
+    { tripSheetNo: tripsheetNo },
+    {
+      $set: {
+        status: "COMPLETED",
+        endKm: Number(body.endKm || 0) || undefined,
+        advanceAmt: tripAdvance,
+        balanceAmt: totals.balanceAmount
+      }
+    }
+  );
+
+  // Persist km edits on advance vouchers when provided
+  for (const line of advances) {
+    const vNo = String(line.voucherNumber || "").trim().toUpperCase();
+    if (!vNo) continue;
+    await CompanyAdvancePayment.updateOne(
+      { documentNo: vNo },
       {
         $set: {
-          status: "COMPLETED",
-          endKm: Number(body.endKm || 0) || undefined,
-          advanceAmt: tripAdvance,
-          balanceAmt: totals.balanceAmount
+          remark: `${line.voucherType || "Advance"} | OpeningKm ${Number(line.openingKm) || 0} | ClosingKm ${Number(line.closingKm) || 0}`
         }
       }
-    );
-
-    // Persist km edits on advance vouchers when provided
-    for (const line of advances) {
-      const vNo = String(line.voucherNumber || "").trim().toUpperCase();
-      if (!vNo) continue;
-      await CompanyAdvancePayment.updateOne(
-        { documentNo: vNo },
-        {
-          $set: {
-            remark: `${line.voucherType || "Advance"} | OpeningKm ${Number(line.openingKm) || 0} | ClosingKm ${Number(line.closingKm) || 0}`
-          }
-        }
-      ).catch(() => {});
-    }
-  } catch {
-    const memory = { ...record, _id: `tsl-${Date.now()}`, createdAt: new Date().toISOString() };
-    const idx = memoryStore.tripSettlements.findIndex(
-      (d) => String(d.documentNo || "").toUpperCase() === documentNo
-    );
-    if (idx >= 0) memoryStore.tripSettlements[idx] = { ...memoryStore.tripSettlements[idx], ...memory };
-    else memoryStore.tripSettlements.unshift(memory);
-
-    if (Array.isArray(memoryStore.tripSheets)) {
-      const tIdx = memoryStore.tripSheets.findIndex(
-        (t: any) => String(t.tripSheetNo || "").toUpperCase() === tripsheetNo
-      );
-      if (tIdx >= 0) {
-        memoryStore.tripSheets[tIdx] = {
-          ...memoryStore.tripSheets[tIdx],
-          status: "COMPLETED",
-          advanceAmt: tripAdvance,
-          balanceAmt: totals.balanceAmount
-        };
-      }
-    }
-    saved = memory;
-    return { saved, isMemoryStore: true };
+    ).catch(() => {});
   }
-
-  return { saved, isMemoryStore: false };
+  return { saved };
 }

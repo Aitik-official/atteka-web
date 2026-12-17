@@ -127,7 +127,6 @@ export default function UnbilledBranchAgeingPage() {
       setTotals(data.totals || null);
       setFindText("");
       setStep("report");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
       if (alsoExport) exportCsv(data.data || [], data.totals || null);
     } catch {
       toast.error("Failed to load branch wise ageing");

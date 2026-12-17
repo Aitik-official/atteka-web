@@ -42,15 +42,15 @@ export default function CompanyVehicleReportsHubPage() {
         />
         <WcvActionCard
           title="Trip wise Income Vs. Expense"
-          unavailable
-          unavailableReason="Dedicated trip P&L report page not built yet"
+          description="Trip-by-trip freight revenue vs fuel and trip expenses"
+          href="/dashboard/reports/company-vehicles/trip-income-expense"
           icon={DollarSign}
         />
 
         <WcvActionCard
           title="Vehicle Wise Income Vs. Expense"
-          unavailable
-          unavailableReason="Dedicated vehicle P&L report page not built yet"
+          description="Aggregated P&L margin per vehicle"
+          href="/dashboard/reports/company-vehicles/vehicle-income-expense"
           icon={TrendingUp}
         />
         <WcvActionCard

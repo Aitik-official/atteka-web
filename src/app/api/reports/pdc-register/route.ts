@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { TripSheet } from "@/models/TripSheet";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -161,16 +160,8 @@ export async function GET(req: NextRequest) {
     }
 
     const sheets = await TripSheet.find(query).sort({ tripDate: -1, createdAt: -1 }).lean();
-    const byNo = new Map<string, any>();
-    for (const t of sheets as any[]) {
-      byNo.set(String(t.tripSheetNo || "").toUpperCase(), t);
-    }
-    for (const m of memoryStore.tripSheets || []) {
-      const key = String(m.tripSheetNo || "").toUpperCase();
-      if (key && !byNo.has(key)) byNo.set(key, m);
-    }
 
-    const rows = Array.from(byNo.values())
+    const rows = (sheets as any[])
       .map(mapRow)
       .filter((r) => matchesFilters(r, from, to, transportMode, tripBranch, vendor, pdcType));
 
@@ -180,16 +171,7 @@ export async function GET(req: NextRequest) {
       data: rows,
       source: "mongodb"
     });
-  } catch {
-    const rows = (memoryStore.tripSheets || [])
-      .map(mapRow)
-      .filter((r) => matchesFilters(r, from, to, transportMode, tripBranch, vendor, pdcType));
-
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      data: rows,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load PDC register" }, { status: 500 });
   }
 }

@@ -7,53 +7,117 @@ import {
   FileCheck,
   Users,
   ShieldCheck,
-  CheckCircle2,
   X,
   Search,
   Truck
 } from "lucide-react";
 
+type VendorAudit = {
+  pan: string;
+  vendorName: string;
+  code: string;
+  type: string;
+  activeVehicles: string[];
+  completedTrips: number;
+  pendingPayments: string;
+  kycStatus: string;
+};
+
 export default function TrackCustomerVendorHubPage() {
   const [activeModal, setActiveModal] = useState<string | null>(null);
-  const [panQuery, setPanQuery] = useState("AAACM9128K");
-  const [vendorData, setVendorData] = useState<any | null>(null);
+  const [panQuery, setPanQuery] = useState("");
+  const [vendorData, setVendorData] = useState<VendorAudit | null>(null);
+  const [notFoundMsg, setNotFoundMsg] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const handleSearchPan = () => {
-    if (!panQuery.trim()) return;
+  const handleSearchPan = async () => {
+    const q = panQuery.trim().toUpperCase();
+    if (!q) return;
     setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
+    setVendorData(null);
+    setNotFoundMsg("");
+    try {
+      const [venRes, tsRes, vehRes] = await Promise.all([
+        fetch(`/api/vendors?search=${encodeURIComponent(q)}`).then((r) => r.json()),
+        fetch("/api/tripsheets").then((r) => r.json()).catch(() => null),
+        fetch("/api/vehicles").then((r) => r.json()).catch(() => null)
+      ]);
+
+      const vendors: any[] = venRes?.data || [];
+      const match =
+        vendors.find((v) => String(v.pan || "").toUpperCase() === q) ||
+        vendors.find((v) => String(v.vendorCode || "").toUpperCase() === q) ||
+        vendors[0];
+
+      if (!match) {
+        setNotFoundMsg(`No registered vendor found matching "${q}".`);
+        return;
+      }
+
+      const vCode = String(match.vendorCode || "").toUpperCase();
+      const vName = String(match.name || "").toUpperCase();
+
+      const trips: any[] = Array.isArray(tsRes?.data)
+        ? tsRes.data.filter(
+            (t: any) =>
+              String(t.vendorCode || "").toUpperCase() === vCode ||
+              String(t.vendorName || "").toUpperCase() === vName
+          )
+        : [];
+
+      const vehList = new Set<string>();
+      for (const t of trips) {
+        if (t.vehicleNo) vehList.add(String(t.vehicleNo).toUpperCase());
+      }
+      if (Array.isArray(vehRes?.data)) {
+        for (const vh of vehRes.data) {
+          if (
+            String(vh.vendorCode || "").toUpperCase() === vCode ||
+            String(vh.ownerName || "").toUpperCase() === vName
+          ) {
+            if (vh.vehicleNo) vehList.add(String(vh.vehicleNo).toUpperCase());
+          }
+        }
+      }
+
+      const pendingTotal = trips
+        .filter((t: any) => t.status !== "CANCELLED" && !t.vendorBillFinalized)
+        .reduce((s: number, t: any) => s + Number(t.balanceAmt || 0), 0);
+
       setVendorData({
-        pan: panQuery.toUpperCase(),
-        vendorName: "MAHALAXMI ROADWAYS & LOGISTICS",
-        code: "VEN-004",
-        type: "Dedicated Fleet Vendor",
-        activeVehicles: ["MH-04-GP-1928", "MH-04-AB-3841"],
-        completedTrips: 42,
-        pendingPayments: "₹ 48,500",
-        kycStatus: "VERIFIED & APPROVED"
+        pan: String(match.pan || q),
+        vendorName: vName || "VENDOR",
+        code: vCode,
+        type: String(match.vendorType || "Vendor"),
+        activeVehicles: Array.from(vehList),
+        completedTrips: trips.length,
+        pendingPayments: `₹ ${pendingTotal.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`,
+        kycStatus: String(match.approvalStatus || "APPROVED")
       });
-    }, 500);
+    } catch {
+      setNotFoundMsg("Failed to query vendor records.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   const closeModal = () => {
     setActiveModal(null);
     setVendorData(null);
+    setNotFoundMsg("");
   };
 
   return (
     <div className="space-y-4 max-w-6xl mx-auto pb-10">
       <WcvRibbonHeader title="Track Customer/Vendor" />
 
-      {/* 4 Action Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <WcvActionCard
           title="Validate Vendor PAN"
           description="Check vendor income tax and TDS declaration status"
           onClick={() => {
             setActiveModal("Validate Vendor PAN");
-            setPanQuery("AAACM9128K");
+            setPanQuery("");
           }}
           icon={CreditCard}
         />
@@ -62,7 +126,7 @@ export default function TrackCustomerVendorHubPage() {
           description="Look up vehicle owner history by PAN number"
           onClick={() => {
             setActiveModal("Track Vendor PAN");
-            setPanQuery("AAACM9128K");
+            setPanQuery("");
           }}
           icon={FileCheck}
         />
@@ -80,7 +144,6 @@ export default function TrackCustomerVendorHubPage() {
         />
       </div>
 
-      {/* Interactive Modal */}
       {activeModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 animate-in fade-in zoom-in-95">
@@ -98,7 +161,7 @@ export default function TrackCustomerVendorHubPage() {
             </div>
 
             <p className="text-xs text-slate-600 mb-3">
-              Enter 10-character PAN number to audit vendor registration and trip history:
+              Enter 10-character PAN number, vendor code, or name to audit vendor registration and trip history:
             </p>
 
             <div className="flex gap-2 mb-4">
@@ -106,11 +169,14 @@ export default function TrackCustomerVendorHubPage() {
                 type="text"
                 value={panQuery}
                 onChange={(e) => setPanQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleSearchPan();
+                }}
                 placeholder="ABCDE1234F"
                 className="flex-1 h-9 px-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 font-mono uppercase font-bold"
               />
               <button
-                onClick={handleSearchPan}
+                onClick={() => void handleSearchPan()}
                 disabled={loading}
                 className="px-3.5 h-9 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs"
               >
@@ -118,6 +184,12 @@ export default function TrackCustomerVendorHubPage() {
                 {loading ? "Searching..." : "Track"}
               </button>
             </div>
+
+            {notFoundMsg && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 mb-3">
+                {notFoundMsg}
+              </div>
+            )}
 
             {vendorData && (
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs space-y-2 mb-3">
@@ -127,19 +199,38 @@ export default function TrackCustomerVendorHubPage() {
                     {vendorData.kycStatus}
                   </span>
                 </div>
-                <div className="flex justify-between"><span className="text-slate-500">PAN Card:</span><span className="font-mono font-bold text-blue-600">{vendorData.pan}</span></div>
-                <div className="flex justify-between"><span className="text-slate-500">Vendor Code:</span><span className="font-mono text-slate-700">{vendorData.code}</span></div>
-                <div className="flex justify-between"><span className="text-slate-500">Completed Trips:</span><span className="font-semibold text-slate-800">{vendorData.completedTrips}</span></div>
-                <div className="flex justify-between"><span className="text-slate-500">Pending Payable:</span><span className="font-mono font-bold text-amber-700">{vendorData.pendingPayments}</span></div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">PAN Card:</span>
+                  <span className="font-mono font-bold text-blue-600">{vendorData.pan}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Vendor Code:</span>
+                  <span className="font-mono text-slate-700">{vendorData.code}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Trips Recorded:</span>
+                  <span className="font-semibold text-slate-800">{vendorData.completedTrips}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Pending Payable:</span>
+                  <span className="font-mono font-bold text-amber-700">{vendorData.pendingPayments}</span>
+                </div>
                 <div>
                   <span className="text-slate-500 block mb-1">Attached Vehicles:</span>
-                  <div className="flex gap-1.5 flex-wrap">
-                    {vendorData.activeVehicles.map((v: string) => (
-                      <span key={v} className="px-2 py-0.5 bg-white border border-slate-200 rounded text-[10px] font-mono text-slate-700 font-semibold">
-                        {v}
-                      </span>
-                    ))}
-                  </div>
+                  {vendorData.activeVehicles.length ? (
+                    <div className="flex gap-1.5 flex-wrap">
+                      {vendorData.activeVehicles.map((v: string) => (
+                        <span
+                          key={v}
+                          className="px-2 py-0.5 bg-white border border-slate-200 rounded text-[10px] font-mono text-slate-700 font-semibold"
+                        >
+                          {v}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-slate-400">No vehicles linked yet</span>
+                  )}
                 </div>
               </div>
             )}

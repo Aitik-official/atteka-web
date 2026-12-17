@@ -51,119 +51,14 @@ export const BANK_CHEQUE_MASTERS = {
 
 async function ensureChequeSeeds() {
   await connectToDatabase();
-  const count = await FinanceCheque.countDocuments();
-  if (count >= 8) return;
-  const today = new Date().toISOString().slice(0, 10);
-  for (let i = 0; i < 10; i++) {
-    const iso = addDays(today, -((i % 8) + 1));
-    const cust = BANK_CHEQUE_MASTERS.customers[i % BANK_CHEQUE_MASTERS.customers.length];
-    try {
-      await FinanceCheque.create({
-        chequeNo: `CHQ${String(26120000 + i)}`,
-        chequeDate: new Date(iso),
-        amount: Number((8500 + (i % 6) * 1250 + (i % 4) * 175.5).toFixed(2)),
-        bankName: BANK_CHEQUE_MASTERS.banks[i % BANK_CHEQUE_MASTERS.banks.length],
-        customerCode: cust.code,
-        customerName: cust.name,
-        receivedFrom: `${cust.code} - ${cust.name}`,
-        entryLocation: BANK_CHEQUE_MASTERS.locations[i % BANK_CHEQUE_MASTERS.locations.length],
-        narration: "Seed on-account cheque",
-        status: "Pending"
-      });
-    } catch {
-      /* duplicate ok */
-    }
-  }
 }
 
 async function ensureStatementSeeds() {
   await connectToDatabase();
-  const count = await BankStatementLine.countDocuments();
-  if (count >= 8) return;
-  const today = new Date().toISOString().slice(0, 10);
-  const seeds = [
-    { n: "NEFT IN - FREIGHT COLLECTION NORTH ZONE", ref: "INDB2611040001", debit: 0, credit: 185000, bal: 1420500 },
-    { n: "NEFT OUT - SHREE TRANSPORT CO FREIGHT", ref: "INDB2611050012", debit: 48500, credit: 0, bal: 1372000 },
-    { n: "RTGS OUT - MEHTA FUELS PVT LTD", ref: "RTGS261106008", debit: 156750.5, credit: 0, bal: 1215249.5 },
-    { n: "IMPS OUT - DRIVER ADVANCE RAJESH KUMAR", ref: "IMPS2611070012", debit: 12000, credit: 0, bal: 1203249.5 },
-    { n: "CMS CHQ CLG - PATEL ROADLINES", ref: "CMS2611080044", debit: 0, credit: 63200, bal: 1266449.5 },
-    { n: "CHQ DEPOSIT - ON ACCOUNT CUS0001", ref: "CHQ26120000", debit: 0, credit: 9750, bal: 1276199.5 },
-    { n: "BANK CHARGES", ref: "CHG26111001", debit: 295, credit: 0, bal: 1275904.5 },
-    { n: "NEFT IN - CUSTOMER COLLECTION", ref: "INDB2611110009", debit: 0, credit: 42000, bal: 1317904.5 }
-  ];
-  for (let i = 0; i < seeds.length; i++) {
-    const iso = addDays(today, -(seeds.length - i));
-    const s = seeds[i];
-    try {
-      await BankStatementLine.create({
-        lineId: `BS-SEED-${i + 1}`,
-        channel: "MANUAL",
-        bank: "INDUSIND BANK",
-        accountNo: "201002938471",
-        txnDate: new Date(iso),
-        valueDate: new Date(iso),
-        narration: s.n,
-        chqRefNo: s.ref,
-        debit: s.debit,
-        credit: s.credit,
-        balance: s.bal,
-        voucherNo: s.debit > 0 ? `BPV/ALC1/26${String(100 + i).slice(-3)}` : `BRV/ALC1/26${String(100 + i).slice(-3)}`,
-        docNo: `DOC${26000 + i}`,
-        status: "Posted"
-      });
-    } catch {
-      /* duplicate ok */
-    }
-  }
 }
 
 async function ensureOnlinePaymentSeeds() {
   await connectToDatabase();
-  const count = await OnlinePayment.countDocuments();
-  if (count >= 8) return;
-  const today = new Date().toISOString().slice(0, 10);
-  const seeds = [
-    { voucherNo: "BPV/ALC1/26001", type: "F-Pay", paidTo: "SHREE TRANSPORT CO", vendorCode: "VND1002", amount: 48500, mode: "NEFT", doc: "THC88421", status: "Pending" as const },
-    { voucherNo: "BPV/ALC1/26002", type: "A-Pay", paidTo: "RAJESH KUMAR", vendorCode: "VND1003", amount: 12000, mode: "IMPS", doc: "ADV3108", status: "Pending" as const },
-    { voucherNo: "BPV/ALC1/26003", type: "B-Pay", paidTo: "MEHTA FUELS PVT LTD", vendorCode: "VND1004", amount: 156750.5, mode: "RTGS", doc: "BILL99210", status: "Pending" as const },
-    { voucherNo: "BPV/ALC1/26004", type: "O-Pay", paidTo: "OFFICE MART SUPPLIES", vendorCode: "VND1005", amount: 8450, mode: "NEFT", doc: "OPS7711", status: "Pending" as const },
-    { voucherNo: "BPV/ALC1/26005", type: "Fleet", paidTo: "AUTOCARE GARAGE", vendorCode: "VND1006", amount: 22400, mode: "NEFT", doc: "FLT2201", status: "Pending" as const },
-    { voucherNo: "BPV/ALC1/26006", type: "Salary", paidTo: "STAFF PAYROLL", vendorCode: "PAY001", amount: 285000, mode: "NEFT", doc: "SAL1101", status: "Approved" as const },
-    { voucherNo: "BPV/ALC1/26007", type: "F-Pay", paidTo: "PATEL ROADLINES", vendorCode: "VND1001", amount: 63200, mode: "NEFT", doc: "MR24112", status: "Success" as const },
-    { voucherNo: "BPV/ALC1/26008", type: "F-Pay", paidTo: "GATEWAY HAULERS", vendorCode: "VND1007", amount: 31800, mode: "NEFT", doc: "THC88501", status: "Failed" as const },
-    { voucherNo: "BPV/ALC1/26009", type: "B-Pay", paidTo: "COASTAL FUEL AGENCY", vendorCode: "VND0003", amount: 74200, mode: "RTGS", doc: "BILL99301", status: "Success" as const },
-    { voucherNo: "BPV/ALC1/26010", type: "F-Pay", paidTo: "METRO TYRE SUPPLIES", vendorCode: "VND0002", amount: 15600, mode: "NEFT", doc: "INV9911", status: "Reversed" as const }
-  ];
-  for (let i = 0; i < seeds.length; i++) {
-    const s = seeds[i];
-    const iso = addDays(today, -(i + 1));
-    try {
-      await OnlinePayment.create({
-        paymentId: `H2H-${1001 + i}`,
-        voucherNo: s.voucherNo,
-        voucherDate: new Date(iso),
-        documentNo: s.doc,
-        paymentType: s.type,
-        projectName: `${s.type} settlement`,
-        paidTo: s.paidTo,
-        vendorCode: s.vendorCode,
-        vendorName: s.paidTo,
-        amount: s.amount,
-        expense: s.amount,
-        bankName: "INDUSIND BANK",
-        acNoIfsc: "201002938471 - INDB0000001",
-        paymentMode: s.mode,
-        utrRef: s.status === "Success" || s.status === "Approved" ? `INDB${iso.replace(/-/g, "").slice(2)}${String(i).padStart(3, "0")}` : "",
-        status: s.status,
-        entryBy: i % 2 === 0 ? "AL002" : "AL015",
-        narration: `Being ${s.type} against ${s.doc}`,
-        batchFileName: i % 3 === 0 ? `ateka_6_${iso.replace(/-/g, "").slice(2)}_001` : "",
-        ageingDays: i + 1
-      });
-    } catch {
-      /* duplicate ok */
-    }
-  }
 }
 
 function mapCheque(v: any) {
@@ -777,16 +672,25 @@ export async function recordPrintJob(input: {
 }
 
 export async function getChequeDepositLists() {
-  await ensureChequeSeeds();
+  await connectToDatabase();
+  const [{ Branch }, { Customer }] = await Promise.all([
+    import("@/models/Branch"),
+    import("@/models/Customer")
+  ]);
+  const [branches, customers] = await Promise.all([
+    Branch.find({ isActive: { $ne: false } }).select("branchCode").sort({ branchCode: 1 }).lean(),
+    Customer.find({ isActive: { $ne: false } }).select("customerCode name").sort({ customerCode: 1 }).lean()
+  ]);
+  const locations = branches.map((b: any) => String(b.branchCode || "").toUpperCase()).filter(Boolean);
   return {
-    locations: ["--Show All--", ...BANK_CHEQUE_MASTERS.locations],
+    locations: ["--Show All--", ...(locations.length ? locations : ["ALC1"])],
     customers: [
       { code: "", name: "--Show All--", label: "--Show All--" },
-      ...BANK_CHEQUE_MASTERS.customers.map((c) => ({
-        code: c.code,
-        name: c.name,
-        label: `${c.code} - ${c.name}`
-      }))
+      ...customers.map((c: any) => {
+        const code = String(c.customerCode || "").toUpperCase();
+        const name = String(c.name || "");
+        return { code, name, label: `${code} - ${name}` };
+      })
     ],
     bankAccounts: BANK_CHEQUE_MASTERS.chequeBookAccounts
   };

@@ -2,7 +2,6 @@ import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/mongodb";
 import { TripSheet } from "@/models/TripSheet";
 import { CompanyAdvancePayment } from "@/models/CompanyAdvancePayment";
-import { ensureOpsTripSeeds } from "@/lib/operationsPdcEngine";
 
 function toIso(d?: Date | string | null) {
   if (!d) return "";
@@ -121,7 +120,7 @@ export async function listPdcPaymentRows(filters: {
   vendor?: string;
   forBalance?: boolean;
 }) {
-  await ensureOpsTripSeeds();
+  await connectToDatabase();
   const clauses: Record<string, unknown>[] = [pdcClause(), { status: { $ne: "CANCELLED" } }];
 
   if (filters.pdcNo) {
@@ -171,7 +170,7 @@ export async function listTripPaymentRows(filters: {
   vendorType?: string;
   forBalance?: boolean;
 }) {
-  await ensureOpsTripSeeds();
+  await connectToDatabase();
   const clauses: Record<string, unknown>[] = [tripClause(), { status: { $ne: "CANCELLED" } }];
 
   if (filters.tripSheetNo) {
@@ -216,7 +215,7 @@ export async function listVendorBillRows(filters: {
   tripSheetNo?: string;
   advanceVendorbillNo?: string;
 }) {
-  await ensureOpsTripSeeds();
+  await connectToDatabase();
   const clauses: Record<string, unknown>[] = [
     {
       $or: [
@@ -432,7 +431,7 @@ export async function finalizeVendorBills(ids: string[]) {
 }
 
 export async function listVendorOptions() {
-  await ensureOpsTripSeeds();
+  await connectToDatabase();
   const rows = await TripSheet.aggregate([
     {
       $match: {

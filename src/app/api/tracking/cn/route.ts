@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Consignment } from "@/models/Consignment";
 import { CustomerBill } from "@/models/CustomerBill";
-import { memoryStore } from "@/lib/memoryStore";
 
 function splitNos(raw: string) {
   return String(raw || "")
@@ -70,34 +69,6 @@ function summarize(rows: any[]) {
   return { total, booked, inTransit, delivered };
 }
 
-function filterMemory(
-  list: any[],
-  opts: { docketNos: string[]; invoiceNo: string; dnNo: string; from: Date | null; to: Date | null; docType: string }
-) {
-  return list.filter((c) => {
-    const docket = String(c.docketNo || "").toUpperCase();
-    const invoice = String(c.invoiceDetails?.invoiceBeNo || c.invoiceNo || "").toUpperCase();
-    const dn = String(c.documentationDetails?.shipment || c.dnNo || "").toUpperCase();
-    const booked = c.bookingDate ? new Date(c.bookingDate) : null;
-
-    if (opts.docketNos.length && !opts.docketNos.includes(docket)) return false;
-    if (opts.invoiceNo && !invoice.includes(opts.invoiceNo)) return false;
-    if (opts.dnNo && !dn.includes(opts.dnNo)) return false;
-    if (opts.from && booked && booked < opts.from) return false;
-    if (opts.to && booked) {
-      const end = new Date(opts.to);
-      end.setHours(23, 59, 59, 999);
-      if (booked > end) return false;
-    }
-    if (opts.docType && opts.docType !== "CN" && opts.docType !== "ALL") {
-      // Soft filter — replica focuses on CN; keep rows unless explicitly unsupported
-      if (opts.docType === "THC" && !c.tripSheetNo) return false;
-      if (opts.docType === "PDC" && !/DELIVER|ARRIVED|BILLED/i.test(String(c.status || ""))) return false;
-    }
-    return true;
-  });
-}
-
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const docketNos = splitNos(searchParams.get("docketNo") || "");
@@ -158,27 +129,11 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const byDocket = new Map<string, any>();
-    for (const doc of consignments) {
+    const rows = consignments.map((doc) => {
       const obj = typeof doc.toObject === "function" ? doc.toObject() : doc;
-      byDocket.set(String(obj.docketNo || "").toUpperCase(), enrichRow(obj, billByDocket));
-    }
-
-    // Merge memory-only rows that match filters
-    const mem = filterMemory(memoryStore.getConsignments(), {
-      docketNos,
-      invoiceNo,
-      dnNo,
-      from,
-      to,
-      docType
+      return enrichRow(obj, billByDocket);
     });
-    for (const m of mem) {
-      const key = String(m.docketNo || "").toUpperCase();
-      if (!byDocket.has(key)) byDocket.set(key, enrichRow(m, billByDocket));
-    }
 
-    const rows = Array.from(byDocket.values());
     return NextResponse.json({
       success: true,
       count: rows.length,
@@ -186,28 +141,7 @@ export async function GET(req: NextRequest) {
       summary: summarize(rows),
       source: "mongodb"
     });
-  } catch {
-    const mem = filterMemory(memoryStore.getConsignments(), {
-      docketNos,
-      invoiceNo,
-      dnNo,
-      from,
-      to,
-      docType
-    });
-    const billByDocket = new Map<string, any>();
-    for (const b of memoryStore.bills || []) {
-      for (const dn of b.consignments || []) {
-        billByDocket.set(String(dn).toUpperCase(), b);
-      }
-    }
-    const rows = mem.map((m) => enrichRow(m, billByDocket));
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      data: rows,
-      summary: summarize(rows),
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to track consignments" }, { status: 500 });
   }
 }

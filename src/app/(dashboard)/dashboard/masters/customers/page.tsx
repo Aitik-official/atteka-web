@@ -28,6 +28,7 @@ import {
 import { PageHeader } from "@/components/common/PageHeader";
 import { ResponsiveTableWrapper } from "@/components/common/ResponsiveTableWrapper";
 import { StatusBadge } from "@/components/common/StatusBadge";
+import { BILL_FORMATS } from "@/lib/billPrintFormats";
 
 interface CustomerFormData {
   _id?: string;
@@ -577,11 +578,11 @@ actions={
                     onChange={(e) => handleInputChange("billFormat", e.target.value)}
                     className="w-full h-9 px-3 border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 font-medium text-slate-700"
                   >
-                    <option value="Ateka Bill Format">Ateka Bill Format</option>
-                    <option value="Ateka Road Carrier Bill Format">Ateka Road Carrier Bill Format</option>
-                    <option value="E-Invoice Bill Formate">E-Invoice Bill Formate</option>
-                    <option value="Standard Bill Format">Standard Bill Format</option>
-                    <option value="Thermal Format">Thermal Format</option>
+                    {BILL_FORMATS.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>

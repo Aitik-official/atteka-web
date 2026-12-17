@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { TripSheet } from "@/models/TripSheet";
 import { Consignment } from "@/models/Consignment";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -164,17 +163,9 @@ function matchesFilters(
 async function buildCnMap(docketNos: string[]) {
   const map = new Map<string, any>();
   if (!docketNos.length) return map;
-  try {
-    const list = await Consignment.find({ docketNo: { $in: docketNos } }).lean();
-    for (const c of list as any[]) {
-      map.set(String(c.docketNo || "").toUpperCase(), c);
-    }
-  } catch {
-    /* memory only */
-  }
-  for (const m of memoryStore.getConsignments()) {
-    const key = String(m.docketNo || "").toUpperCase();
-    if (key && !map.has(key)) map.set(key, m);
+  const list = await Consignment.find({ docketNo: { $in: docketNos } }).lean();
+  for (const c of list as any[]) {
+    map.set(String(c.docketNo || "").toUpperCase(), c);
   }
   return map;
 }
@@ -211,23 +202,13 @@ export async function GET(req: NextRequest) {
       ];
     }
 
-    const sheets = await TripSheet.find(query).sort({ tripDate: -1, createdAt: -1 }).lean();
-    const byNo = new Map<string, any>();
-    for (const t of sheets as any[]) {
-      byNo.set(String(t.tripSheetNo || "").toUpperCase(), t);
-    }
-    for (const m of memoryStore.tripSheets || []) {
-      const key = String(m.tripSheetNo || "").toUpperCase();
-      if (key && !byNo.has(key)) byNo.set(key, m);
-    }
-
-    const allSheets = Array.from(byNo.values());
-    const docketNos = allSheets.flatMap((t) =>
+    const allSheets = await TripSheet.find(query).sort({ tripDate: -1, createdAt: -1 }).lean();
+    const docketNos = (allSheets as any[]).flatMap((t) =>
       (t.dockets || []).map((d: any) => String(d.docketNo || "").toUpperCase()).filter(Boolean)
     );
     const cnByDocket = await buildCnMap([...new Set(docketNos)]);
 
-    const rows = allSheets
+    const rows = (allSheets as any[])
       .flatMap((t) => mapDocketRows(t, cnByDocket))
       .filter((r) => matchesFilters(r, from, to, transportMode, tripBranch, vendor, pdcType));
 
@@ -237,27 +218,7 @@ export async function GET(req: NextRequest) {
       data: rows,
       source: "mongodb"
     });
-  } catch {
-    const sheets = memoryStore.tripSheets || [];
-    const docketNos = sheets.flatMap((t: any) =>
-      (t.dockets || []).map((d: any) => String(d.docketNo || "").toUpperCase()).filter(Boolean)
-    );
-    const cnByDocket = new Map<string, any>();
-    for (const m of memoryStore.getConsignments()) {
-      const key = String(m.docketNo || "").toUpperCase();
-      if (key) cnByDocket.set(key, m);
-    }
-    void docketNos;
-
-    const rows = sheets
-      .flatMap((t: any) => mapDocketRows(t, cnByDocket))
-      .filter((r) => matchesFilters(r, from, to, transportMode, tripBranch, vendor, pdcType));
-
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      data: rows,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load PDC register docket-wise" }, { status: 500 });
   }
 }

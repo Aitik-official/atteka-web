@@ -1,0 +1,34 @@
+---
+description: Ateka has two distinct business lines — Road Carrier vs Logistics
+alwaysApply: true
+---
+
+# Ateka Business Lines
+
+Ateka operates **two separate businesses**. Never treat them as the same entity.
+
+| Line | Brand / entity | Typical codes | Role |
+|------|----------------|---------------|------|
+| **Road Carrier** | Ateka Road Carrier (ARC) | Vendor `ARC001`, branch `ARC1`, docs like `BLARC…` / `MRARC…` | Own road carrier / fleet hire operations |
+| **Logistics** | Ateka Logistics (ALC) | Branch `ALC1`, company branding on logistics bills | Logistics / freight forwarding ERP primary brand |
+
+## Document number initials
+
+| Document | Logistics | Road Carrier |
+|----------|-----------|--------------|
+| Docket / CN | `ALC126…` | `ARC126…` |
+| Bill | `BLALC…` | `BLARC…` |
+| Money Receipt | `MRALC…` | `MRARC…` |
+| Tripsheet | `DSALC…` | `DSARC…` |
+| Branch | `ALC1` | `ARC1` |
+
+Docket Number Master and New CN must offer **both** series. Generating/assigning dockets must use the selected business line prefix — never mix ARC stock into ALC or vice versa.
+
+## Rules
+
+- **Ateka Road Carrier** is a selectable **vendor** (own company vehicle / carrier), distinct from Ateka Logistics.
+- Do not rename Road Carrier to Logistics or merge their codes, banks, GST, or print letterheads without an explicit request.
+- When printing or labeling Road Carrier work, prefer ARC branding (`Ateka Road Carrier`, `ARC1`); logistics surfaces stay `Ateka Logistics` / `ALC1`.
+- Company Advance / trip vendor dropdowns must keep **ATEKA ROAD CARRIER** available alongside other vendors.
+- Use `@/lib/businessLines` helpers (`resolveBusinessLine`, `docketPrefixFor`) when minting document numbers.
+- Customer bill print: Logistics → **Ateka Bill Format**; Road Carrier → **Ateka Road Carrier Bill Format** (ARC letterhead, IndusInd bank, PAN `ARHPA4069P`). Auto-route `BLARC*` / `ARC*` dockets to the Road Carrier format.

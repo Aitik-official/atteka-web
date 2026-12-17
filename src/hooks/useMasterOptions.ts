@@ -4,12 +4,6 @@ import { useEffect, useState } from "react";
 import {
   MasterOptionsBundle,
   SERVICE_TYPE_OPTIONS,
-  FALLBACK_BRANCH_OPTIONS,
-  FALLBACK_CUSTOMER_OPTIONS,
-  FALLBACK_FTL_OPTIONS,
-  FALLBACK_ROUTE_OPTIONS,
-  FALLBACK_VEHICLE_OPTIONS,
-  FALLBACK_VENDOR_OPTIONS,
   mapBranchOptions,
   mapCustomerOptions,
   mapFtlTypeOptions,
@@ -19,26 +13,16 @@ import {
   mapVendorOptions
 } from "@/lib/masterOptions";
 
-function orFallback<T>(list: T[], fallback: T[]) {
-  return list.length ? list : fallback;
-}
-
 const EMPTY: MasterOptionsBundle = {
-  vendors: FALLBACK_VENDOR_OPTIONS,
-  customers: FALLBACK_CUSTOMER_OPTIONS,
-  branches: FALLBACK_BRANCH_OPTIONS,
-  vehicles: FALLBACK_VEHICLE_OPTIONS,
-  ftlTypes: FALLBACK_FTL_OPTIONS,
-  routes: FALLBACK_ROUTE_OPTIONS,
-  locations: mapLocationOptions(
-    FALLBACK_BRANCH_OPTIONS.map((b) => ({ city: b.meta?.city, branchName: b.name, branchCode: b.code })),
-    FALLBACK_ROUTE_OPTIONS.map((r) => {
-      const [origin, destination] = r.value.split("-");
-      return { origin, destination, code: r.code };
-    })
-  ),
+  vendors: [],
+  customers: [],
+  branches: [],
+  vehicles: [],
+  ftlTypes: [],
+  routes: [],
+  locations: [],
   serviceTypes: SERVICE_TYPE_OPTIONS,
-  source: "fallback"
+  source: "mongo"
 };
 
 async function fetchJson(url: string) {
@@ -47,7 +31,7 @@ async function fetchJson(url: string) {
   return res.json().catch(() => null);
 }
 
-/** Loads dropdown options from Masters APIs (Mongo + fallbacks). */
+/** Loads dropdown options strictly from MongoDB Masters APIs. */
 export function useMasterOptions() {
   const [options, setOptions] = useState<MasterOptionsBundle>(EMPTY);
   const [loading, setLoading] = useState(true);
@@ -79,32 +63,16 @@ export function useMasterOptions() {
         const ftlRows = ftlTypesRes?.data || [];
         const routeRows = routesRes?.data || [];
 
-        const anyMongo =
-          Boolean(vendorsRes?.success || customersRes?.success || branchesRes?.success) &&
-          !vendorsRes?.isMemoryStore &&
-          !branchesRes?.isMemoryStore;
-
-        const vendors = orFallback(mapVendorOptions(vendorRows), FALLBACK_VENDOR_OPTIONS);
-        const customers = orFallback(mapCustomerOptions(customerRows), FALLBACK_CUSTOMER_OPTIONS);
-        const branches = orFallback(mapBranchOptions(branchRows), FALLBACK_BRANCH_OPTIONS);
-        const vehicles = orFallback(mapVehicleOptions(vehicleRows), FALLBACK_VEHICLE_OPTIONS);
-        const ftlTypes = orFallback(mapFtlTypeOptions(ftlRows), FALLBACK_FTL_OPTIONS);
-        const routes = orFallback(mapRouteOptions(routeRows), FALLBACK_ROUTE_OPTIONS);
-        const locations = orFallback(
-          mapLocationOptions(branchRows, routeRows),
-          EMPTY.locations
-        );
-
         setOptions({
-          vendors,
-          customers,
-          branches,
-          vehicles,
-          ftlTypes,
-          routes,
-          locations,
+          vendors: mapVendorOptions(vendorRows),
+          customers: mapCustomerOptions(customerRows),
+          branches: mapBranchOptions(branchRows),
+          vehicles: mapVehicleOptions(vehicleRows),
+          ftlTypes: mapFtlTypeOptions(ftlRows),
+          routes: mapRouteOptions(routeRows),
+          locations: mapLocationOptions(branchRows, routeRows),
           serviceTypes: SERVICE_TYPE_OPTIONS,
-          source: anyMongo ? "mongo" : "fallback"
+          source: "mongo"
         });
       } catch (e: any) {
         if (!cancelled) {

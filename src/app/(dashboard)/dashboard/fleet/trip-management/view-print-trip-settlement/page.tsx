@@ -112,7 +112,6 @@ export default function ViewPrintTripSettlementPage() { const [step, setStep] = 
       }));
       setResults(rows.length ? rows : []);
       setStep("list");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — showing memory fallback");
       if (!rows.length) toast.info("No settled documents found in database for this filter");
     } catch { toast.error("Failed to load settlements from database");
     }

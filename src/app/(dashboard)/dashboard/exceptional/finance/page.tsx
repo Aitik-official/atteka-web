@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
-import { useRouter } from "next/navigation";
+import React from "react";
 import { WcvActionCard, WcvRibbonHeader } from "@/components/common/WcvActionCard";
 import {
   Edit3,
@@ -13,8 +12,6 @@ import {
   Building,
   CreditCard,
   FileSpreadsheet,
-  AlertOctagon,
-  X,
   FileMinus
 } from "lucide-react";
 
@@ -22,9 +19,7 @@ type CardDef = {
   title: string;
   description?: string;
   icon: React.ComponentType<{ className?: string }>;
-  href?: string;
-  unavailable?: boolean;
-  unavailableReason?: string;
+  href: string;
 };
 
 const CARDS: CardDef[] = [
@@ -36,9 +31,9 @@ const CARDS: CardDef[] = [
   },
   {
     title: "Edit PDC Balance Payable Branch",
+    description: "Reassign vendor balance payment branch",
     icon: Building,
-    unavailable: true,
-    unavailableReason: "Finance override screen not built — was dumping to billing"
+    href: "/dashboard/exceptional/finance/edit-pdc-balance-payable-branch"
   },
   {
     title: "Edit PDC Vendor/Date/Vehicle",
@@ -48,21 +43,21 @@ const CARDS: CardDef[] = [
   },
   {
     title: "Cancel PDC Advance Entry",
+    description: "Reset advance amount on a PDC",
     icon: XCircle,
-    unavailable: true,
-    unavailableReason: "Cancel advance entry screen not built"
+    href: "/dashboard/exceptional/finance/cancel-pdc-advance-entry"
   },
   {
     title: "Cancel Multiple PDC Advance Entry",
+    description: "Bulk cancel advance entries on PDCs",
     icon: XCircle,
-    unavailable: true,
-    unavailableReason: "Cancel advance entry screen not built"
+    href: "/dashboard/exceptional/finance/cancel-multiple-pdc-advance-entry"
   },
   {
     title: "Edit Bill Collection Branch",
+    description: "Update collection branch on a bill",
     icon: Building,
-    unavailable: true,
-    unavailableReason: "Bill branch override screen not built"
+    href: "/dashboard/exceptional/finance/edit-bill-collection-branch"
   },
   {
     title: "Edit Bill Remark and Bill Address",
@@ -72,9 +67,9 @@ const CARDS: CardDef[] = [
   },
   {
     title: "Edit Bill Amount",
+    description: "Override freight and tax totals on a bill",
     icon: DollarSign,
-    unavailable: true,
-    unavailableReason: "Bill amount override screen not built"
+    href: "/dashboard/exceptional/finance/edit-bill-amount"
   },
   {
     title: "Edit Billing Party",
@@ -84,27 +79,27 @@ const CARDS: CardDef[] = [
   },
   {
     title: "Edit Bill Date",
+    description: "Update billing date on a bill",
     icon: Calendar,
-    unavailable: true,
-    unavailableReason: "Bill date override screen not built"
+    href: "/dashboard/exceptional/finance/edit-bill-date"
   },
   {
     title: "Cancel Bill",
-    description: "View / print bills (cancel from billing suite later)",
+    description: "View / print / cancel bills",
     icon: XCircle,
     href: "/dashboard/finance/customer-billing/view-print-bills"
   },
   {
     title: "Cancel MR",
-    description: "View / print MR",
+    description: "View / print / cancel MR",
     icon: XCircle,
     href: "/dashboard/finance/mr-entry/view-print-mr"
   },
   {
     title: "Edit MR Bank Account",
+    description: "Update payment mode or bank reference on MR",
     icon: CreditCard,
-    unavailable: true,
-    unavailableReason: "MR bank override screen not built"
+    href: "/dashboard/exceptional/finance/edit-mr-bank-account"
   },
   {
     title: "Edit Manual document Number",
@@ -114,9 +109,9 @@ const CARDS: CardDef[] = [
   },
   {
     title: "Edit Voucher Date",
+    description: "Override posting date on a voucher",
     icon: Calendar,
-    unavailable: true,
-    unavailableReason: "Voucher date override screen not built"
+    href: "/dashboard/exceptional/finance/edit-voucher-date"
   },
   {
     title: "Edit Cheque No & Date",
@@ -138,9 +133,9 @@ const CARDS: CardDef[] = [
   },
   {
     title: "Edit Account Head",
+    description: "Reclassify account head on a voucher",
     icon: Edit3,
-    unavailable: true,
-    unavailableReason: "Account head override screen not built"
+    href: "/dashboard/exceptional/finance/edit-account-head"
   },
   {
     title: "Edit Docket",
@@ -150,21 +145,21 @@ const CARDS: CardDef[] = [
   },
   {
     title: "Edit Narration",
+    description: "Update narration text on a voucher",
     icon: Edit3,
-    unavailable: true,
-    unavailableReason: "Narration override screen not built"
+    href: "/dashboard/exceptional/finance/edit-narration"
   },
   {
     title: "Edit Voucher Amount",
+    description: "Override amount & TDS on a voucher",
     icon: DollarSign,
-    unavailable: true,
-    unavailableReason: "Voucher amount override screen not built"
+    href: "/dashboard/exceptional/finance/edit-voucher-amount"
   },
   {
     title: "Edit PDC Non-Financial to Financial",
+    description: "Convert non-financial PDC to financial",
     icon: Edit3,
-    unavailable: true,
-    unavailableReason: "PDC financial flag override not built"
+    href: "/dashboard/exceptional/finance/edit-pdc-non-financial-to-financial"
   },
   {
     title: "Update Vendor PAN NUMBER",
@@ -198,16 +193,13 @@ const CARDS: CardDef[] = [
   },
   {
     title: "Edit Dedicated Bill Amount",
+    description: "Override dedicated customer bill amount",
     icon: DollarSign,
-    unavailable: true,
-    unavailableReason: "Dedicated bill amount override not built"
+    href: "/dashboard/exceptional/finance/edit-dedicated-bill-amount"
   }
 ];
 
 export default function ExceptionalFinanceHubPage() {
-  const router = useRouter();
-  const [notice, setNotice] = useState<string | null>(null);
-
   return (
     <div className="space-y-4 max-w-7xl mx-auto pb-10">
       <WcvRibbonHeader title="Finance" />
@@ -220,61 +212,9 @@ export default function ExceptionalFinanceHubPage() {
             description={card.description || card.title}
             icon={card.icon}
             href={card.href}
-            unavailable={card.unavailable}
-            unavailableReason={card.unavailableReason}
-            onClick={
-              card.href
-                ? undefined
-                : card.unavailable
-                  ? () => setNotice(card.title)
-                  : undefined
-            }
           />
         ))}
       </div>
-
-      {notice && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-5 border border-slate-200">
-            <div className="flex justify-between items-center mb-4 pb-2 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <AlertOctagon className="w-5 h-5 text-amber-500" />
-                <h3 className="font-bold text-slate-800 text-sm">Not linked yet</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNotice(null)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-md"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-slate-600 mb-4">
-              <strong>{notice}</strong> has no dedicated exceptional screen. It no longer redirects to
-              Customer Billing.
-            </p>
-            <div className="flex justify-end gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => setNotice(null)}
-                className="px-3 py-1.5 border border-slate-200 text-slate-600 rounded-lg font-medium hover:bg-slate-50"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setNotice(null);
-                  router.push("/dashboard/exceptional/operation");
-                }}
-                className="px-3 py-1.5 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700"
-              >
-                Open Exceptional Operation
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

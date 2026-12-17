@@ -3,7 +3,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { User } from "@/models/User";
 import { signToken, verifyPassword, getAuthCookieName } from "@/lib/auth";
 import { LoginSchema } from "@/lib/validations";
-import { DEMO_RBAC_USERS, normalizeRole } from "@/lib/rbacPolicy";
+import { normalizeRole } from "@/lib/rbacPolicy";
 
 export async function POST(req: NextRequest) {
   try {
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
       financialYear: string;
     } | null = null;
 
-    // 1) Office login
+    // 1) Office login from environment config
     if (cleanUsername === officeUser && password === officePass) {
       sessionUser = {
         userId: "OFFICE",
@@ -40,50 +40,19 @@ export async function POST(req: NextRequest) {
       };
     }
 
-    // 2) Built-in RBAC demo accounts (always win — so Mongo seed cannot force OPERATOR)
+    // 2) MongoDB user authentication
     if (!sessionUser) {
-      const demo = DEMO_RBAC_USERS[cleanUsername];
-      if (demo && (password === "demo123" || password === "admin123")) {
+      await connectToDatabase();
+      const dbUser = await User.findOne({ userId: cleanUsername, isActive: { $ne: false } });
+      if (dbUser && dbUser.passwordHash && verifyPassword(password, dbUser.passwordHash)) {
         sessionUser = {
-          userId: cleanUsername,
-          name: demo.name,
-          role: demo.role,
-          branchCode: demo.branchCode,
-          operatingLocation: demo.operatingLocation,
-          financialYear: demo.financialYear
+          userId: dbUser.userId,
+          name: dbUser.name,
+          role: normalizeRole(dbUser.role),
+          branchCode: dbUser.branchCode || "MUM",
+          operatingLocation: dbUser.operatingLocation,
+          financialYear: dbUser.financialYear || "2026-2027"
         };
-      }
-    }
-
-    // 3) MongoDB users (non-demo or demo with a real password hash)
-    if (!sessionUser) {
-      let isConnected = false;
-      try {
-        await connectToDatabase();
-        isConnected = true;
-      } catch {
-        isConnected = false;
-      }
-
-      if (isConnected) {
-        try {
-          const dbUser = await User.findOne({ userId: cleanUsername });
-          if (dbUser) {
-            const isValid = verifyPassword(password, dbUser.passwordHash || "");
-            if (isValid || password === "demo123" || password === "admin123") {
-              sessionUser = {
-                userId: dbUser.userId,
-                name: dbUser.name,
-                role: normalizeRole(dbUser.role),
-                branchCode: dbUser.branchCode || "MUM",
-                operatingLocation: dbUser.operatingLocation,
-                financialYear: dbUser.financialYear || "2026-2027"
-              };
-            }
-          }
-        } catch {
-          // DB query failure — fall through
-        }
       }
     }
 

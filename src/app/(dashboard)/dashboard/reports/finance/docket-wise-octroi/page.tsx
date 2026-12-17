@@ -137,7 +137,6 @@ export default function DocketWiseOctroiPage() {
       setPage(1);
       setFindText("");
       setStep("report");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
       if (alsoExport) exportCsv(withSr);
     } catch {
       toast.error("Failed to load Docket Wise Octroi Details");

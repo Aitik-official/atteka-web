@@ -143,7 +143,7 @@ export default function EditBillRemarkAndBillAddressPage() {
         return;
       }
       toast.document(`Bill ${bill.billNumber} updated`, {
-        title: data.isMemoryStore ? "Updated (Memory)" : "Remark & Address Updated",
+        title: "Remark & Address Updated",
         code: bill.billNumber
       });
       setBill({

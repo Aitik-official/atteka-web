@@ -75,7 +75,6 @@ export default function CnTrackingPage() {
         return;
       }
       setResults(data.data || []);
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
       if (!(data.data || []).length) toast.info("No CN found for entered criteria");
     } catch {
       toast.error("Failed to track CN");

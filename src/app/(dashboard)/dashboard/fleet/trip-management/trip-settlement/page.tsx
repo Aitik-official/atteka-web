@@ -310,7 +310,7 @@ export default function TripSettlementPage() {
         return;
       }
       toast.document(`Trip ${selected.tripsheetNo} settled`, {
-        title: data.isMemoryStore ? "Settlement (Memory)" : "Trip Settlement",
+        title: "Trip Settlement",
         code: data.data?.documentNo || selected.tripsheetNo
       });
       setSelected(null);

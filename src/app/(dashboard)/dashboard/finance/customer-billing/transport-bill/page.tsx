@@ -20,6 +20,7 @@ import {
   X
 } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
+import { BILL_FORMATS } from "@/lib/billPrintFormats";
 import { toast } from "@/lib/toastBus";
 
 type Step = 1 | 2 | 3;
@@ -1336,11 +1337,11 @@ actions={
                 onChange={(e) => setBillFormat(e.target.value)}
                 className="w-full h-9 px-3 border border-slate-200 rounded-lg bg-white"
               >
-                <option value="Ateka Bill Format">Ateka Bill Format</option>
-                <option value="Ateka Road Carrier Bill Format">Ateka Road Carrier Bill Format</option>
-                <option value="E-Invoice Bill Formate">E-Invoice Bill Formate</option>
-                <option value="Standard Bill Format">Standard Bill Format</option>
-                <option value="Thermal Format">Thermal Format</option>
+                {BILL_FORMATS.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="md:col-span-2 lg:col-span-1">

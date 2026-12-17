@@ -126,7 +126,6 @@ export default function PartyWiseBillRegisterPage() {
       setTotals(data.totals || EMPTY_TOTALS);
       setFindText("");
       setStep("report");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
       if (alsoExport) exportCsv(data.data || [], data.totals || EMPTY_TOTALS);
     } catch {
       toast.error("Failed to load party wise bill register");

@@ -150,7 +150,6 @@ export default function DeliveryRegisterPage() {
       setRows(list);
       setPage(1);
       setStep("report");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
       if (alsoExport) exportCsv(list);
     } catch {
       toast.error("Failed to load delivery register");

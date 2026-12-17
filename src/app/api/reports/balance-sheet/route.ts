@@ -1,8 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { connectToDatabase } from "@/lib/mongodb";
-import { CustomerBill } from "@/models/CustomerBill";
-import { MoneyReceipt } from "@/models/MoneyReceipt";
-import { memoryStore } from "@/lib/memoryStore";
+import { buildFinalAccountsFromLedger } from "@/lib/booksEngine";
 
 type BsLine = {
   section: "SOURCE" | "APPLICATION";
@@ -10,13 +7,7 @@ type BsLine = {
   code: string;
   name: string;
   amount: number;
-  branch: string;
 };
-
-function num(v: any, fallback = 0) {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -35,38 +26,6 @@ function extractBranch(raw: string) {
   return (t.includes(" - ") ? t.split(" - ").pop()! : t).trim().toUpperCase();
 }
 
-function baseLines(): BsLine[] {
-  return [
-    // SOURCE OF FUNDS
-    { section: "SOURCE", category: "CURRENT LIABILITIES", code: "LCL001", name: "LIABILITY FOR OTHERS", amount: 1845703.99, branch: "ALC1" },
-    { section: "SOURCE", category: "CURRENT LIABILITIES", code: "LCL002", name: "SUNDRY CREDITORS", amount: 3000000, branch: "ALC1" },
-
-    { section: "SOURCE", category: "DUTIES AND TAXES", code: "LDT001", name: "GOODS AND SERVICES TAX", amount: 7687725, branch: "ALC1" },
-
-    { section: "SOURCE", category: "RESERVES & SURPLUS", code: "LRS001", name: "CAPITAL A/C PROPRIETOR", amount: 5000000, branch: "ALC1" },
-    { section: "SOURCE", category: "RESERVES & SURPLUS", code: "LRS002", name: "RESERVES & SURPLUS", amount: 41086317.93, branch: "ALC1" },
-
-    { section: "SOURCE", category: "SECURED LOANS", code: "LSL001", name: "HIRE PURCHASE LOAN", amount: -2134057.12, branch: "ALC1" },
-    { section: "SOURCE", category: "SECURED LOANS", code: "LSL002", name: "WORKING CAPITAL LOAN", amount: -3000000, branch: "ALC1" },
-
-    { section: "SOURCE", category: "UNSECURED LOANS", code: "LUL001", name: "LOANS FROM OTHERS", amount: 1838937, branch: "ALC1" },
-
-    // APPLICATION OF FUNDS
-    { section: "APPLICATION", category: "CURRENT ASSETS", code: "ACA001", name: "BANK BALANCES", amount: 2450000, branch: "ALC1" },
-    { section: "APPLICATION", category: "CURRENT ASSETS", code: "ACA002", name: "CASH BALANCES", amount: 75000, branch: "ALC1" },
-    { section: "APPLICATION", category: "CURRENT ASSETS", code: "ACA003", name: "STOCK IN HAND", amount: 120000, branch: "ALC1" },
-    { section: "APPLICATION", category: "CURRENT ASSETS", code: "ACA004", name: "SUNDRY DEBTORS CONTROL ACCOUNTS", amount: 36732759.32, branch: "ALC1" },
-
-    { section: "APPLICATION", category: "FIXED ASSETS", code: "AFA001", name: "CONTAINERS", amount: -9800000, branch: "ALC1" },
-    { section: "APPLICATION", category: "FIXED ASSETS", code: "AFA002", name: "OFFICE EQUIPMENTS", amount: -2499148, branch: "ALC1" },
-
-    { section: "APPLICATION", category: "LOANS & ADVANCES", code: "ALA001", name: "ADVANCE AGAINST EXPENSES", amount: 228000, branch: "ALC1" },
-    { section: "APPLICATION", category: "LOANS & ADVANCES", code: "ALA002", name: "ADVANCE TAXES", amount: 198000, branch: "ALC1" },
-    { section: "APPLICATION", category: "LOANS & ADVANCES", code: "ALA003", name: "GOODS SERVICE TAX", amount: 482000000, branch: "ALC1" },
-    { section: "APPLICATION", category: "LOANS & ADVANCES", code: "ALA004", name: "OTHER ADVANCES", amount: 392454.52, branch: "ALC1" }
-  ];
-}
-
 type Row = {
   groupName: string;
   subGroupName: string;
@@ -78,11 +37,7 @@ type Row = {
   hrefCode?: string;
 };
 
-function buildSection(
-  sectionLabel: string,
-  lines: BsLine[],
-  rows: Row[]
-): number {
+function buildSection(sectionLabel: string, lines: BsLine[], rows: Row[]): number {
   rows.push({
     groupName: sectionLabel,
     subGroupName: "",
@@ -134,71 +89,48 @@ export async function GET(req: NextRequest) {
   const to = parseDate(searchParams.get("to"));
   const branch = extractBranch(searchParams.get("branch") || "");
 
-  let lines = baseLines();
+  // Balance Sheet is cumulative as of `to` (if `from` is omitted, reads all history up to `to`)
+  const ledger = await buildFinalAccountsFromLedger({
+    from: from?.toISOString() || null,
+    to: to?.toISOString() || null,
+    branch
+  });
 
-  try {
-    await connectToDatabase();
-    const billQuery: any = { status: { $ne: "CANCELLED" } };
-    const mrQuery: any = {};
-    if (from || to) {
-      billQuery.billDate = {};
-      mrQuery.mrDate = {};
-      if (from) {
-        billQuery.billDate.$gte = from;
-        mrQuery.mrDate.$gte = from;
-      }
-      if (to) {
-        const end = new Date(to);
-        end.setHours(23, 59, 59, 999);
-        billQuery.billDate.$lte = end;
-        mrQuery.mrDate.$lte = end;
-      }
-    }
-    const [bills, mrs] = await Promise.all([
-      CustomerBill.find(billQuery).select("grandTotal").lean().catch(() => []),
-      MoneyReceipt.find(mrQuery).select("totalReceived").lean().catch(() => [])
-    ]);
-    const billTotal = (bills as any[]).reduce((s, b) => s + num(b.grandTotal), 0);
-    const mrTotal = (mrs as any[]).reduce((s, m) => s + num(m.totalReceived), 0);
-    const osApprox = Math.max(0, billTotal - mrTotal);
-    if (osApprox > 0) {
-      lines = lines.map((l) =>
-        l.code === "ACA004" ? { ...l, amount: Number((l.amount + osApprox).toFixed(2)) } : l
-      );
-    }
-  } catch {
-    const memBills = memoryStore.bills || [];
-    const memMrs = (memoryStore as any).moneyReceipts || [];
-    const billTotal = memBills.reduce((s: number, b: any) => s + num(b.grandTotal), 0);
-    const mrTotal = memMrs.reduce((s: number, m: any) => s + num(m.totalReceived), 0);
-    const osApprox = Math.max(0, billTotal - mrTotal);
-    if (osApprox > 0) {
-      lines = lines.map((l) =>
-        l.code === "ACA004" ? { ...l, amount: Number((l.amount + osApprox).toFixed(2)) } : l
-      );
-    }
+  const sourceLines: BsLine[] = ledger.liabilities.map((l) => ({
+    section: "SOURCE",
+    category: l.category,
+    code: l.code,
+    name: l.name,
+    amount: l.amount
+  }));
+
+  if (Math.abs(ledger.netProfit) > 0.005) {
+    sourceLines.push({
+      section: "SOURCE",
+      category: "RESERVES & SURPLUS",
+      code: "NETPROFIT",
+      name: ledger.netProfit >= 0 ? "CURRENT PERIOD PROFIT" : "CURRENT PERIOD LOSS",
+      amount: ledger.netProfit
+    });
   }
 
-  if (branch) {
-    lines = lines.filter((l) => l.branch === branch || l.branch === "ALC1");
-  }
+  const applicationLines: BsLine[] = ledger.assets.map((l) => ({
+    section: "APPLICATION",
+    category: l.category,
+    code: l.code,
+    name: l.name,
+    amount: l.amount
+  }));
 
   const rows: Row[] = [];
-  const sourceTotal = buildSection(
-    "SOURCE OF FUNDS",
-    lines.filter((l) => l.section === "SOURCE"),
-    rows
-  );
-  const applicationTotal = buildSection(
-    "APPLICATION OF FUNDS",
-    lines.filter((l) => l.section === "APPLICATION"),
-    rows
-  );
+  const sourceTotal = buildSection("SOURCE OF FUNDS", sourceLines, rows);
+  const applicationTotal = buildSection("APPLICATION OF FUNDS", applicationLines, rows);
 
   return NextResponse.json({
     success: true,
     count: rows.length,
     data: rows,
+    source: ledger.source,
     totals: {
       sourceOfFunds: Number(sourceTotal.toFixed(2)),
       applicationOfFunds: Number(applicationTotal.toFixed(2))

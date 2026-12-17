@@ -1,7 +1,6 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { Consignment } from "@/models/Consignment";
 import { TripSheet } from "@/models/TripSheet";
-import { ensureExceptionalSeedData } from "@/lib/exceptionalOpsEngine";
 import { RBAC, requireApiSession } from "@/lib/rbac";
 import type { NextRequest } from "next/server";
 
@@ -40,70 +39,7 @@ function nextPdcNo(kind: "PICKUP" | "DELIVERY") {
 }
 
 async function ensureOpsTripSeeds() {
-  await ensureExceptionalSeedData();
   await connectToDatabase();
-
-  const tripSeeds = [
-    {
-      tripSheetNo: "TS12600601",
-      sheetKind: "TRIP" as const,
-      customerName: "NORTHBOUND FREIGHT PVT LTD",
-      vendorCode: "V00001",
-      vendorName: "COMPANY VEHICLE",
-      vehicleNo: "MH04JK3315",
-      pickupLocation: "BHIWANDI",
-      deliveryLocation: "HYDERABAD",
-      route: "BHIWANDI-HYDERABAD",
-      freight: 15000,
-      advanceAmt: 0,
-      balanceAmt: 15000,
-      location: "ALC1",
-      status: "PREPARED" as const,
-      dockets: [{ docketNo: "ALC12660615", consignorName: "NORTHBOUND FREIGHT PVT LTD" }]
-    },
-    {
-      tripSheetNo: "TS12600602",
-      sheetKind: "TRIP" as const,
-      customerName: "METRO LOGISTICS PARTNERS",
-      vendorCode: "V00002",
-      vendorName: "METRO HAULAGE PARTNERS",
-      vehicleNo: "MH46BU8201",
-      pickupLocation: "MUMBAI",
-      deliveryLocation: "NHAVASHEVA",
-      route: "MUMBAI-NHAVASHEVA",
-      freight: 4000,
-      advanceAmt: 4000,
-      balanceAmt: 0,
-      location: "ALC1",
-      status: "IN_TRANSIT" as const,
-      dockets: [{ docketNo: "ALC12660616", consignorName: "METRO LOGISTICS PARTNERS" }]
-    },
-    {
-      tripSheetNo: "TS12600603",
-      sheetKind: "TRIP" as const,
-      customerName: "COASTAL CARGO SOLUTIONS",
-      vendorCode: "V00006",
-      vendorName: "S.P LOGISTICS",
-      vehicleNo: "MH12AB4501",
-      pickupLocation: "BHIWANDI",
-      deliveryLocation: "CHENNAI",
-      route: "BHIWANDI-CHENNAI",
-      freight: 12000,
-      advanceAmt: 3000,
-      balanceAmt: 9000,
-      location: "ALC1",
-      status: "PREPARED" as const,
-      dockets: [{ docketNo: "ALC12660617", consignorName: "COASTAL CARGO SOLUTIONS" }]
-    }
-  ];
-
-  for (const seed of tripSeeds) {
-    await TripSheet.updateOne(
-      { tripSheetNo: seed.tripSheetNo },
-      { $setOnInsert: { ...seed, tripDate: new Date(), startKm: 0 } },
-      { upsert: true }
-    );
-  }
 }
 
 export async function createPickupPdc(body: {

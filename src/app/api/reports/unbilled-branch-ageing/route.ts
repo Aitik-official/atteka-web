@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Consignment } from "@/models/Consignment";
 import { CustomerBill } from "@/models/CustomerBill";
-import { memoryStore } from "@/lib/memoryStore";
 
 const AGE_BUCKETS = ["d0_30", "d31_60", "d61_90", "d91_180", "d180p"] as const;
 type AgeBucket = (typeof AGE_BUCKETS)[number];
@@ -210,21 +209,9 @@ export async function GET(req: NextRequest) {
     for (const b of bills as any[]) {
       for (const dn of b.consignments || []) billedDockets.add(String(dn).toUpperCase());
     }
-    for (const b of memoryStore.bills || []) {
-      for (const dn of b.consignments || []) billedDockets.add(String(dn).toUpperCase());
-    }
-
-    const byDocket = new Map<string, any>();
-    for (const c of consignments as any[]) {
-      byDocket.set(String(c.docketNo || "").toUpperCase(), c);
-    }
-    for (const m of memoryStore.getConsignments()) {
-      const key = String(m.docketNo || "").toUpperCase();
-      if (key && !byDocket.has(key)) byDocket.set(key, m);
-    }
 
     const { data, totals } = aggregate(
-      Array.from(byDocket.values()),
+      consignments as any[],
       billedDockets,
       from,
       to,
@@ -243,30 +230,7 @@ export async function GET(req: NextRequest) {
       totals,
       source: "mongodb"
     });
-  } catch {
-    const billedDockets = new Set<string>();
-    for (const b of memoryStore.bills || []) {
-      for (const dn of b.consignments || []) billedDockets.add(String(dn).toUpperCase());
-    }
-    const { data, totals } = aggregate(
-      memoryStore.getConsignments(),
-      billedDockets,
-      from,
-      to,
-      transportMode,
-      vertical,
-      bookingBranch,
-      billingParty,
-      billingBranch,
-      asOf
-    );
-
-    return NextResponse.json({
-      success: true,
-      count: data.length,
-      data,
-      totals,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load unbilled branch ageing report" }, { status: 500 });
   }
 }

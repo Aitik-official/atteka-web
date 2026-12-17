@@ -102,7 +102,6 @@ export default function ViewPrintVehicleAdvancePage() { const [step, setStep] = 
       }));
       setResults(rows);
       setStep("list");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — showing memory fallback");
       if (!rows.length) toast.info("No advance payments found in database for this filter");
     } catch { toast.error("Failed to load advance payments from database");
     }

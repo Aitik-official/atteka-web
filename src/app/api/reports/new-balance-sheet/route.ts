@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { buildFinalAccountsFromLedger, type FinalAccountItem } from "@/lib/booksEngine";
 
 type Line = {
   section: "EQUITY" | "ASSETS";
@@ -13,7 +14,7 @@ type Line = {
 
 function extractBranch(raw: string) {
   const t = raw.replace(/^-+|-+$/g, "").trim();
-  if (!t || /show all/i.test(t)) return "";
+  if (!t || /show all/i.test(t) || /^select$/i.test(t)) return "";
   return (t.includes(" - ") ? t.split(" - ").pop()! : t).trim().toUpperCase();
 }
 
@@ -31,50 +32,29 @@ function roundBy(value: number, roundFigure: string) {
   return Number(v.toFixed(2));
 }
 
-function baseLines(): Line[] {
-  return [
-    { section: "EQUITY", particulars: "EQUITY AND LIABILITIES", current: 0, previous: 0, isHeading: true },
-    { section: "EQUITY", heading: "Shareholders' Funds", particulars: "Shareholders' Funds", current: 0, previous: 0, isHeading: true },
-    { section: "EQUITY", particulars: "RESERVES AND SURPLUS", noteNo: "1", current: 46086317.93, previous: 38500000 },
+function mergeTwoPeriods(
+  currItems: FinalAccountItem[],
+  prevItems: FinalAccountItem[],
+  roundFigure: string
+) {
+  const map = new Map<string, { category: string; name: string; current: number; previous: number }>();
 
-    { section: "EQUITY", heading: "Non-Current Liabilities", particulars: "Non-Current Liabilities", current: 0, previous: 0, isHeading: true },
-    { section: "EQUITY", particulars: "OTHER NON CURRENT LIABILITIES", noteNo: "2", current: 850000, previous: 920000 },
-    { section: "EQUITY", particulars: "LONG-TERM BORROWINGS", noteNo: "3", current: -5134057.12, previous: -2800000 },
+  for (const c of currItems) {
+    const key = `${c.code}||${c.name}`;
+    map.set(key, { category: c.category, name: c.name, current: c.amount, previous: 0 });
+  }
+  for (const p of prevItems) {
+    const key = `${p.code}||${p.name}`;
+    const existing = map.get(key) || { category: p.category, name: p.name, current: 0, previous: 0 };
+    existing.previous = p.amount;
+    map.set(key, existing);
+  }
 
-    { section: "EQUITY", heading: "Current Liabilities", particulars: "Current Liabilities", current: 0, previous: 0, isHeading: true },
-    { section: "EQUITY", particulars: "TRADE PAYABLES - OTHERS", noteNo: "4", current: 3000000, previous: 4250000 },
-    { section: "EQUITY", particulars: "OTHER CURRENT LIABILITIES", noteNo: "5", current: 1845703.99 + 7687725, previous: 38145702.01 },
-
-    {
-      section: "EQUITY",
-      particulars: "Total",
-      current: 42605088.82,
-      previous: 79015702.01,
-      isTotal: true
-    },
-
-    { section: "ASSETS", particulars: "ASSETS", current: 0, previous: 0, isHeading: true },
-    { section: "ASSETS", heading: "Non-Current Assets", particulars: "Non-Current Assets", current: 0, previous: 0, isHeading: true },
-    { section: "ASSETS", particulars: "TANGIBLE ASSETS", noteNo: "6", current: -12299148, previous: -9800000 },
-
-    { section: "ASSETS", heading: "Fixed Assets", particulars: "Fixed Assets", current: 0, previous: 0, isHeading: true },
-    { section: "ASSETS", particulars: "NON-CURRENT INVESTMENTS", noteNo: "7", current: 250000, previous: 250000 },
-
-    { section: "ASSETS", heading: "Current Assets", particulars: "Current Assets", current: 0, previous: 0, isHeading: true },
-    { section: "ASSETS", particulars: "TRADE RECEIVABLES", noteNo: "8", current: 36732759.32, previous: 45200000 },
-    { section: "ASSETS", particulars: "SHORT-TERM LOANS AND ADVANCES", noteNo: "9", current: 482818454.52 - 482000000, previous: 1250000 },
-    { section: "ASSETS", particulars: "OTHER CURRENT ASSETS", noteNo: "10", current: 198000, previous: 175000 },
-    { section: "ASSETS", particulars: "INVENTORIES", noteNo: "11", current: 120000, previous: 95000 },
-    { section: "ASSETS", particulars: "CASH & CASH EQUIVALENTS", noteNo: "12", current: 2525000, previous: 2890959.81 },
-
-    {
-      section: "ASSETS",
-      particulars: "Total",
-      current: 42499588.82,
-      previous: 75710959.81,
-      isTotal: true
-    }
-  ];
+  return Array.from(map.values()).map((r) => ({
+    ...r,
+    current: roundBy(r.current, roundFigure),
+    previous: roundBy(r.previous, roundFigure)
+  }));
 }
 
 export async function GET(req: NextRequest) {
@@ -84,39 +64,131 @@ export async function GET(req: NextRequest) {
   const branch = extractBranch(searchParams.get("branch") || "");
   const roundFigure = (searchParams.get("roundFigure") || "Rs. in Unit (0)").trim();
 
-  // Recompute totals from detail lines so rounding stays consistent
-  let lines = baseLines().map((l) => {
-    if (l.isHeading || l.isTotal) return { ...l };
-    return {
-      ...l,
-      current: roundBy(l.current, roundFigure),
-      previous: roundBy(l.previous, roundFigure)
-    };
-  });
+  const currentTo = to || new Date();
+  const prevTo = new Date(currentTo);
+  prevTo.setFullYear(prevTo.getFullYear() - 1);
 
-  const sumSection = (section: "EQUITY" | "ASSETS", key: "current" | "previous") =>
+  const prevFrom = from ? new Date(from) : null;
+  if (prevFrom) prevFrom.setFullYear(prevFrom.getFullYear() - 1);
+
+  const [currLedger, prevLedger] = await Promise.all([
+    buildFinalAccountsFromLedger({
+      from: from?.toISOString() || null,
+      to: currentTo.toISOString(),
+      branch
+    }),
+    buildFinalAccountsFromLedger({
+      from: prevFrom?.toISOString() || null,
+      to: prevTo.toISOString(),
+      branch
+    })
+  ]);
+
+  const lines: Line[] = [];
+  let noteCounter = 1;
+
+  // EQUITY AND LIABILITIES
+  lines.push({ section: "EQUITY", particulars: "EQUITY AND LIABILITIES", current: 0, previous: 0, isHeading: true });
+
+  if (Math.abs(currLedger.netProfit) > 0.005 || Math.abs(prevLedger.netProfit) > 0.005) {
+    lines.push({
+      section: "EQUITY",
+      heading: "Shareholders' Funds",
+      particulars: "Shareholders' Funds",
+      current: 0,
+      previous: 0,
+      isHeading: true
+    });
+    lines.push({
+      section: "EQUITY",
+      particulars: "RESERVES AND SURPLUS (PROFIT / LOSS)",
+      noteNo: String(noteCounter++),
+      current: roundBy(currLedger.netProfit, roundFigure),
+      previous: roundBy(prevLedger.netProfit, roundFigure)
+    });
+  }
+
+  const eqItems = mergeTwoPeriods(currLedger.liabilities, prevLedger.liabilities, roundFigure);
+  const eqCategories = [...new Set(eqItems.map((i) => i.category))];
+  for (const cat of eqCategories) {
+    lines.push({ section: "EQUITY", heading: cat, particulars: cat, current: 0, previous: 0, isHeading: true });
+    for (const item of eqItems.filter((i) => i.category === cat)) {
+      lines.push({
+        section: "EQUITY",
+        particulars: item.name,
+        noteNo: String(noteCounter++),
+        current: item.current,
+        previous: item.previous
+      });
+    }
+  }
+
+  const eqCurrentTotal = Number(
     lines
-      .filter((l) => l.section === section && !l.isHeading && !l.isTotal)
-      .reduce((s, l) => s + l[key], 0);
+      .filter((l) => l.section === "EQUITY" && !l.isHeading && !l.isTotal)
+      .reduce((s, l) => s + l.current, 0)
+      .toFixed(2)
+  );
+  const eqPrevTotal = Number(
+    lines
+      .filter((l) => l.section === "EQUITY" && !l.isHeading && !l.isTotal)
+      .reduce((s, l) => s + l.previous, 0)
+      .toFixed(2)
+  );
 
-  lines = lines.map((l) => {
-    if (!l.isTotal) return l;
-    return {
-      ...l,
-      current: Number(sumSection(l.section, "current").toFixed(2)),
-      previous: Number(sumSection(l.section, "previous").toFixed(2))
-    };
+  lines.push({
+    section: "EQUITY",
+    particulars: "Total",
+    current: eqCurrentTotal,
+    previous: eqPrevTotal,
+    isTotal: true
   });
 
-  void branch;
-  void from;
+  // ASSETS
+  lines.push({ section: "ASSETS", particulars: "ASSETS", current: 0, previous: 0, isHeading: true });
 
-  const asAtCurrent = to
-    ? to.toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" })
-    : "31 March 2027";
-  const prevYear = to ? new Date(to) : new Date(2027, 2, 31);
-  prevYear.setFullYear(prevYear.getFullYear() - 1);
-  const asAtPrevious = prevYear.toLocaleDateString("en-GB", {
+  const assetItems = mergeTwoPeriods(currLedger.assets, prevLedger.assets, roundFigure);
+  const assetCategories = [...new Set(assetItems.map((i) => i.category))];
+  for (const cat of assetCategories) {
+    lines.push({ section: "ASSETS", heading: cat, particulars: cat, current: 0, previous: 0, isHeading: true });
+    for (const item of assetItems.filter((i) => i.category === cat)) {
+      lines.push({
+        section: "ASSETS",
+        particulars: item.name,
+        noteNo: String(noteCounter++),
+        current: item.current,
+        previous: item.previous
+      });
+    }
+  }
+
+  const assetCurrentTotal = Number(
+    lines
+      .filter((l) => l.section === "ASSETS" && !l.isHeading && !l.isTotal)
+      .reduce((s, l) => s + l.current, 0)
+      .toFixed(2)
+  );
+  const assetPrevTotal = Number(
+    lines
+      .filter((l) => l.section === "ASSETS" && !l.isHeading && !l.isTotal)
+      .reduce((s, l) => s + l.previous, 0)
+      .toFixed(2)
+  );
+
+  lines.push({
+    section: "ASSETS",
+    particulars: "Total",
+    current: assetCurrentTotal,
+    previous: assetPrevTotal,
+    isTotal: true
+  });
+
+  const asAtCurrent = currentTo.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "long",
+    year: "numeric"
+  });
+  const asAtPrevious = prevTo.toLocaleDateString("en-GB", {
     day: "2-digit",
     month: "long",
     year: "numeric"
@@ -124,6 +196,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     success: true,
+    source: currLedger.source,
     companyName: "Ateka Logistics",
     cinNo: "",
     branchLabel: branch || "All",

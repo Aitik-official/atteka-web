@@ -13,13 +13,6 @@ type VendorOpt = {
   label: string;
 };
 
-const FALLBACK_VENDORS: VendorOpt[] = [
-  { code: "VND0001", name: "ATLAS SPARES TRADING", label: "VND0001 - ATLAS SPARES TRADING" },
-  { code: "VND0002", name: "METRO TYRE SUPPLIES", label: "VND0002 - METRO TYRE SUPPLIES" },
-  { code: "VND0003", name: "COASTAL FUEL AGENCY", label: "VND0003 - COASTAL FUEL AGENCY" },
-  { code: "VND0004", name: "GATEWAY WORKSHOP SERVICES", label: "VND0004 - GATEWAY WORKSHOP SERVICES" }
-];
-
 function toInputDate(d: Date) {
   return d.toISOString().slice(0, 10);
 }
@@ -47,7 +40,7 @@ export default function CancelVendorInvoicePage() {
   const [toDate, setToDate] = useState(today);
   const [vendor, setVendor] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState("");
-  const [vendors, setVendors] = useState<VendorOpt[]>(FALLBACK_VENDORS);
+  const [vendors, setVendors] = useState<VendorOpt[]>([]);
   const [lookupOpen, setLookupOpen] = useState(false);
   const [lookupQuery, setLookupQuery] = useState("");
   const [step, setStep] = useState<"criteria" | "results" | "confirm">("criteria");

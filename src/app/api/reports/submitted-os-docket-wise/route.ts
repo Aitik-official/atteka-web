@@ -3,7 +3,6 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { CustomerBill } from "@/models/CustomerBill";
 import { Consignment } from "@/models/Consignment";
 import { MoneyReceipt } from "@/models/MoneyReceipt";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -235,22 +234,13 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const [bills, mrs] = await Promise.all([
+    const [allBills, mrs] = await Promise.all([
       CustomerBill.find(query).sort({ billDate: -1, createdAt: -1 }).lean(),
       MoneyReceipt.find().lean().catch(() => [])
     ]);
 
-    const byNo = new Map<string, any>();
-    for (const b of bills as any[]) byNo.set(String(b.billNumber || "").toUpperCase(), b);
-    for (const m of memoryStore.bills || []) {
-      const key = String(m.billNumber || "").toUpperCase();
-      if (key && !byNo.has(key)) byNo.set(key, m);
-    }
-    const allBills = Array.from(byNo.values());
-
-    const allMrs = [...(mrs as any[]), ...((memoryStore as any).moneyReceipts || [])];
     const mrByBill = new Map<string, any[]>();
-    for (const mr of allMrs) {
+    for (const mr of mrs as any[]) {
       for (const a of mr.allocatedBills || []) {
         const bn = String(a.billNumber || "").toUpperCase();
         if (!bn) continue;
@@ -262,7 +252,7 @@ export async function GET(req: NextRequest) {
 
     const docketNos = [
       ...new Set(
-        allBills.flatMap((b) =>
+        (allBills as any[]).flatMap((b) =>
           (b.consignments || []).map((d: any) => String(d).toUpperCase()).filter(Boolean)
         )
       )
@@ -272,12 +262,8 @@ export async function GET(req: NextRequest) {
       const cns = await Consignment.find({ docketNo: { $in: docketNos } }).lean().catch(() => []);
       for (const c of cns as any[]) cnByDocket.set(String(c.docketNo || "").toUpperCase(), c);
     }
-    for (const m of memoryStore.getConsignments()) {
-      const key = String(m.docketNo || "").toUpperCase();
-      if (key && !cnByDocket.has(key)) cnByDocket.set(key, m);
-    }
 
-    const rows = allBills
+    const rows = (allBills as any[])
       .flatMap((b: any) => {
         const billNo = String(b.billNumber || "").toUpperCase();
         return mapRows(b, mrByBill.get(billNo) || [], cnByDocket, asOn).map((r: any) => ({ row: r, bill: b }));
@@ -294,40 +280,7 @@ export async function GET(req: NextRequest) {
       asOn: asOn.toISOString(),
       source: "mongodb"
     });
-  } catch {
-    const cnByDocket = new Map<string, any>();
-    for (const m of memoryStore.getConsignments()) {
-      const key = String(m.docketNo || "").toUpperCase();
-      if (key) cnByDocket.set(key, m);
-    }
-    const allMrs = (memoryStore as any).moneyReceipts || [];
-    const mrByBill = new Map<string, any[]>();
-    for (const mr of allMrs) {
-      for (const a of mr.allocatedBills || []) {
-        const bn = String(a.billNumber || "").toUpperCase();
-        if (!bn) continue;
-        const list = mrByBill.get(bn) || [];
-        list.push(mr);
-        mrByBill.set(bn, list);
-      }
-    }
-
-    const rows = (memoryStore.bills || [])
-      .flatMap((b: any) => {
-        const billNo = String(b.billNumber || "").toUpperCase();
-        return mapRows(b, mrByBill.get(billNo) || [], cnByDocket, asOn).map((r: any) => ({ row: r, bill: b }));
-      })
-      .filter(({ row, bill }: any) =>
-        matchesFilters(row, bill, from, to, vertical, billingBranch, collectionBranch, billingParty, billType)
-      )
-      .map(({ row }: any) => row);
-
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      data: rows,
-      asOn: asOn.toISOString(),
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load docket-wise outstanding report" }, { status: 500 });
   }
 }

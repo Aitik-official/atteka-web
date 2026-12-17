@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { DocketNumber, DocketSeriesConfig } from "@/models/DocketNumber";
-import { memoryStore } from "@/lib/memoryStore";
 import {
   BUSINESS_LINES,
   BusinessLine,
@@ -98,35 +97,6 @@ async function resolveSeries(seriesKeyOrLine?: string | null) {
   return series;
 }
 
-async function seedPoolForSeries(series: any, minAvailable = 10) {
-  const availableCount = await DocketNumber.countDocuments({
-    status: "AVAILABLE",
-    seriesPrefix: series.prefix
-  });
-  if (availableCount >= minAvailable) return;
-  const need = Math.max(0, minAvailable - availableCount);
-  const seedBatch = [];
-  for (let i = 0; i < need; i++) {
-    const seq = series.nextSequence++;
-    const docketNo = `${series.prefix}${String(seq).padStart(series.padLength, "0")}`;
-    seedBatch.push({
-      docketNo,
-      seriesPrefix: series.prefix,
-      sequenceNo: seq,
-      branchCode: series.branchCode,
-      status: "AVAILABLE"
-    });
-  }
-  if (seedBatch.length) {
-    try {
-      await DocketNumber.insertMany(seedBatch, { ordered: false });
-    } catch {
-      // ignore duplicate seed races
-    }
-    await series.save();
-  }
-}
-
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const status = searchParams.get("status") || undefined;
@@ -138,11 +108,6 @@ export async function GET(req: NextRequest) {
     await connectToDatabase();
     const allSeries = await ensureAllSeries();
     const active = await resolveSeries(seriesKey || "LOGISTICS");
-
-    // Seed both business-line pools
-    for (const s of allSeries) {
-      await seedPoolForSeries(s, 8);
-    }
 
     const query: any = {};
     if (status) query.status = status;
@@ -167,27 +132,8 @@ export async function GET(req: NextRequest) {
           }
         : {})
     });
-  } catch {
-    memoryStore.ensureDocketSeries();
-    let dockets = memoryStore.getDocketNumbers(status || undefined);
-    if (seriesKey) {
-      const cfg = businessLineConfig(seriesKey);
-      dockets = dockets.filter((d) => String(d.seriesPrefix || "").startsWith(cfg.short));
-    }
-    const activeKey = resolveBusinessLine(seriesKey || "LOGISTICS");
-    return NextResponse.json({
-      success: true,
-      count: dockets.length,
-      data: dockets,
-      isMemoryStore: true,
-      ...(includeSeries
-        ? {
-            series: memoryStore.getDocketSeries(activeKey),
-            seriesList: memoryStore.listDocketSeries(),
-            businessLines: Object.values(BUSINESS_LINES)
-          }
-        : {})
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load docket numbers" }, { status: 500 });
   }
 }
 
@@ -197,171 +143,104 @@ export async function POST(req: NextRequest) {
     const action = body.action || "generate";
     const line = resolveBusinessLine(body.seriesKey || body.businessLine || body.prefix || "LOGISTICS");
 
-    try {
-      await connectToDatabase();
-      const series = await resolveSeries(line);
+    await connectToDatabase();
+    const series = await resolveSeries(line);
 
-      if (action === "updateSeries") {
-        if (body.prefix) series.prefix = String(body.prefix).toUpperCase().trim();
-        if (body.padLength) series.padLength = Number(body.padLength) || series.padLength;
-        if (body.nextSequence) series.nextSequence = Number(body.nextSequence) || series.nextSequence;
-        if (body.branchCode) series.branchCode = String(body.branchCode).toUpperCase();
-        if (body.description !== undefined) series.description = body.description;
-        // Enforce line initials when prefix emptied / mismatched
-        const cfg = businessLineConfig(line);
-        if (!series.prefix || (line === "ROAD_CARRIER" && series.prefix.startsWith("ALC"))) {
-          series.prefix = cfg.docketPrefix;
-        }
-        if (!series.branchCode) series.branchCode = cfg.branchCode;
-        await series.save();
-        return NextResponse.json({ success: true, message: "Docket series updated", data: series });
+    if (action === "updateSeries") {
+      if (body.prefix) series.prefix = String(body.prefix).toUpperCase().trim();
+      if (body.padLength) series.padLength = Number(body.padLength) || series.padLength;
+      if (body.nextSequence) series.nextSequence = Number(body.nextSequence) || series.nextSequence;
+      if (body.branchCode) series.branchCode = String(body.branchCode).toUpperCase();
+      if (body.description !== undefined) series.description = body.description;
+      // Enforce line initials when prefix emptied / mismatched
+      const cfg = businessLineConfig(line);
+      if (!series.prefix || (line === "ROAD_CARRIER" && series.prefix.startsWith("ALC"))) {
+        series.prefix = cfg.docketPrefix;
       }
-
-      if (action === "assign") {
-        const docketNo = String(body.docketNo || "").trim().toUpperCase();
-        if (!docketNo) {
-          return NextResponse.json({ error: "Docket number is required" }, { status: 400 });
-        }
-        const doc = await DocketNumber.findOne({ docketNo });
-        if (!doc) {
-          return NextResponse.json({ error: "Docket number not found in master" }, { status: 404 });
-        }
-        if (doc.status !== "AVAILABLE" && doc.status !== "RESERVED") {
-          return NextResponse.json({ error: `Docket ${docketNo} is already ${doc.status}` }, { status: 409 });
-        }
-        doc.status = "ASSIGNED";
-        doc.assignedToCnId = body.cnId || undefined;
-        doc.assignedAt = new Date();
-        await doc.save();
-        return NextResponse.json({ success: true, message: `Docket ${docketNo} assigned`, data: doc });
-      }
-
-      if (action === "createManual") {
-        const docketNo = String(body.docketNo || "").trim().toUpperCase();
-        if (!docketNo || docketNo.length < 3) {
-          return NextResponse.json({ error: "Valid docket number is required" }, { status: 400 });
-        }
-        const existing = await DocketNumber.findOne({ docketNo });
-        if (existing) {
-          return NextResponse.json({ error: `Docket ${docketNo} already exists in master` }, { status: 409 });
-        }
-        const inferred = resolveBusinessLine(docketNo);
-        const target = await resolveSeries(inferred);
-        const created = await DocketNumber.create({
-          docketNo,
-          seriesPrefix: target.prefix,
-          sequenceNo: target.nextSequence,
-          branchCode: body.branchCode || target.branchCode,
-          status: "AVAILABLE",
-          notes: body.notes || "Manual entry"
-        });
-        return NextResponse.json(
-          { success: true, message: "Docket number added to master", data: created },
-          { status: 201 }
-        );
-      }
-
-      // Default: generate next available number(s) from selected business-line series
-      const count = Math.min(Math.max(Number(body.count) || 1, 1), 50);
-      const created = [];
-      for (let i = 0; i < count; i++) {
-        let attempts = 0;
-        while (attempts < 20) {
-          const seq = series.nextSequence++;
-          const docketNo = `${series.prefix}${String(seq).padStart(series.padLength, "0")}`;
-          const exists = await DocketNumber.findOne({ docketNo });
-          if (!exists) {
-            const doc = await DocketNumber.create({
-              docketNo,
-              seriesPrefix: series.prefix,
-              sequenceNo: seq,
-              branchCode: series.branchCode,
-              status: "AVAILABLE"
-            });
-            created.push(doc);
-            break;
-          }
-          attempts++;
-        }
-      }
+      if (!series.branchCode) series.branchCode = cfg.branchCode;
       await series.save();
+      return NextResponse.json({ success: true, message: "Docket series updated", data: series });
+    }
 
+    if (action === "assign") {
+      const docketNo = String(body.docketNo || "").trim().toUpperCase();
+      if (!docketNo) {
+        return NextResponse.json({ error: "Docket number is required" }, { status: 400 });
+      }
+      const doc = await DocketNumber.findOne({ docketNo });
+      if (!doc) {
+        return NextResponse.json({ error: "Docket number not found in master" }, { status: 404 });
+      }
+      if (doc.status !== "AVAILABLE" && doc.status !== "RESERVED") {
+        return NextResponse.json({ error: `Docket ${docketNo} is already ${doc.status}` }, { status: 409 });
+      }
+      doc.status = "ASSIGNED";
+      doc.assignedToCnId = body.cnId || undefined;
+      doc.assignedAt = new Date();
+      await doc.save();
+      return NextResponse.json({ success: true, message: `Docket ${docketNo} assigned`, data: doc });
+    }
+
+    if (action === "createManual") {
+      const docketNo = String(body.docketNo || "").trim().toUpperCase();
+      if (!docketNo || docketNo.length < 3) {
+        return NextResponse.json({ error: "Valid docket number is required" }, { status: 400 });
+      }
+      const existing = await DocketNumber.findOne({ docketNo });
+      if (existing) {
+        return NextResponse.json({ error: `Docket ${docketNo} already exists in master` }, { status: 409 });
+      }
+      const inferred = resolveBusinessLine(docketNo);
+      const target = await resolveSeries(inferred);
+      const created = await DocketNumber.create({
+        docketNo,
+        seriesPrefix: target.prefix,
+        sequenceNo: target.nextSequence,
+        branchCode: body.branchCode || target.branchCode,
+        status: "AVAILABLE",
+        notes: body.notes || "Manual entry"
+      });
       return NextResponse.json(
-        {
-          success: true,
-          message: `${created.length} ${businessLineConfig(line).short} docket number(s) generated`,
-          data: created,
-          series,
-          businessLine: line as BusinessLine
-        },
-        { status: 201 }
-      );
-    } catch {
-      memoryStore.ensureDocketSeries();
-      if (action === "updateSeries") {
-        const s = memoryStore.getDocketSeries(line);
-        Object.assign(s, {
-          ...(body.prefix ? { prefix: String(body.prefix).toUpperCase() } : {}),
-          ...(body.padLength ? { padLength: Number(body.padLength) } : {}),
-          ...(body.nextSequence ? { nextSequence: Number(body.nextSequence) } : {}),
-          ...(body.branchCode ? { branchCode: String(body.branchCode).toUpperCase() } : {}),
-          ...(body.description !== undefined ? { description: body.description } : {})
-        });
-        return NextResponse.json({
-          success: true,
-          message: "Docket series updated",
-          data: s,
-          isMemoryStore: true
-        });
-      }
-
-      if (action === "assign") {
-        const assigned = memoryStore.assignDocketNumber(body.docketNo, body.cnId);
-        if (!assigned) {
-          return NextResponse.json({ error: "Docket not available in master" }, { status: 409 });
-        }
-        return NextResponse.json({
-          success: true,
-          message: `Docket ${assigned.docketNo} assigned`,
-          data: assigned,
-          isMemoryStore: true
-        });
-      }
-
-      if (action === "createManual") {
-        const docketNo = String(body.docketNo || "").trim().toUpperCase();
-        if (memoryStore.docketNumbers.some((d) => d.docketNo === docketNo)) {
-          return NextResponse.json({ error: `Docket ${docketNo} already exists` }, { status: 409 });
-        }
-        const inferred = resolveBusinessLine(docketNo);
-        const s = memoryStore.getDocketSeries(inferred);
-        const record = {
-          _id: `dn-${Date.now()}`,
-          docketNo,
-          seriesPrefix: s.prefix,
-          sequenceNo: s.nextSequence,
-          branchCode: body.branchCode || s.branchCode,
-          status: "AVAILABLE" as const,
-          notes: body.notes || "Manual entry",
-          createdAt: new Date().toISOString()
-        };
-        memoryStore.docketNumbers.unshift(record);
-        return NextResponse.json({ success: true, data: record, isMemoryStore: true }, { status: 201 });
-      }
-
-      const created = memoryStore.generateDocketNumbers(Number(body.count) || 1, line);
-      return NextResponse.json(
-        {
-          success: true,
-          message: `${created.length} docket number(s) generated`,
-          data: created,
-          series: memoryStore.getDocketSeries(line),
-          businessLine: line,
-          isMemoryStore: true
-        },
+        { success: true, message: "Docket number added to master", data: created },
         { status: 201 }
       );
     }
+
+    // Default: generate next available number(s) from selected business-line series
+    const count = Math.min(Math.max(Number(body.count) || 1, 1), 50);
+    const created = [];
+    for (let i = 0; i < count; i++) {
+      let attempts = 0;
+      while (attempts < 20) {
+        const seq = series.nextSequence++;
+        const docketNo = `${series.prefix}${String(seq).padStart(series.padLength, "0")}`;
+        const exists = await DocketNumber.findOne({ docketNo });
+        if (!exists) {
+          const doc = await DocketNumber.create({
+            docketNo,
+            seriesPrefix: series.prefix,
+            sequenceNo: seq,
+            branchCode: series.branchCode,
+            status: "AVAILABLE"
+          });
+          created.push(doc);
+          break;
+        }
+        attempts++;
+      }
+    }
+    await series.save();
+
+    return NextResponse.json(
+      {
+        success: true,
+        message: `${created.length} ${businessLineConfig(line).short} docket number(s) generated`,
+        data: created,
+        series,
+        businessLine: line as BusinessLine
+      },
+      { status: 201 }
+    );
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

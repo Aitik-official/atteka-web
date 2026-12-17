@@ -153,7 +153,6 @@ export default function UnbilledCnRegisterPage() {
       setPage(1);
       setFindText("");
       setStep("report");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
       if (alsoExport) exportCsv(data.data || []);
     } catch {
       toast.error("Failed to load unbilled CN register");

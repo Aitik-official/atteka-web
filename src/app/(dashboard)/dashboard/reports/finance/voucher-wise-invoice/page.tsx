@@ -107,7 +107,6 @@ export default function VoucherWiseInvoiceReportPage() {
       setPage(1);
       setFindText("");
       setStep("report");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
       if (alsoExport) exportCsv(data.data || []);
     } catch {
       toast.error("Failed to load voucher wise invoice report");

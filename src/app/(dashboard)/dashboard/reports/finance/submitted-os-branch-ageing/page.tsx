@@ -160,7 +160,6 @@ export default function SubmittedOsBranchAgeingPage() {
       setTotals(data.totals || null);
       setFindText("");
       setStep("report");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
       if (alsoExport) exportCsv(data.data || [], data.totals || null);
     } catch {
       toast.error("Failed to load Submitted O/S Branch wise ageing");

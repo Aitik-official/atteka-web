@@ -169,7 +169,6 @@ export default function MrWiseCollectionPage() {
       setGrandTotal(data.grandTotal || null);
       setFindText("");
       setStep("report");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
       if (alsoExport) exportCsv(data.sections || [], data.grandTotal || null);
     } catch {
       toast.error("Failed to load MR wise Collection Report");

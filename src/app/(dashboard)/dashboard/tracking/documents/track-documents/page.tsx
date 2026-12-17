@@ -124,7 +124,6 @@ export default function TrackDocumentsPage() {
       const mapped = mapRows(data.data || [], type === "ALL" ? "CN" : type);
       setRows(mapped);
       setStep("results");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
       if (!mapped.length) toast.info("No documents found for selected criteria");
     } catch {
       toast.error("Failed to track documents");

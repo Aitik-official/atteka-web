@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Consignment } from "@/models/Consignment";
 import { Branch } from "@/models/Branch";
-import { memoryStore } from "@/lib/memoryStore";
 
 type ReportType = "party" | "branch" | "party-month" | "branch-month";
 
@@ -255,8 +254,7 @@ export async function GET(req: NextRequest) {
   }
 
   let rows: any[] = [];
-  let branchMeta = new Map<string, { name: string; region: string }>();
-  let isMemoryStore = false;
+  const branchMeta = new Map<string, { name: string; region: string }>();
 
   try {
     await connectToDatabase();
@@ -295,19 +293,9 @@ export async function GET(req: NextRequest) {
       branchMeta.set("ALC1", { name: "Atteka Logistics", region: "WEST" });
     }
 
-    const byDocket = new Map<string, any>();
-    for (const c of normalizeList(consignments as any[])) {
-      byDocket.set(String(c.docketNo || "").toUpperCase(), c);
-    }
-    for (const m of memoryStore.getConsignments()) {
-      const key = String(m.docketNo || "").toUpperCase();
-      if (!byDocket.has(key)) byDocket.set(key, m);
-    }
-    rows = filterConsignments(Array.from(byDocket.values()), from, to, bookingBranch, billingParty);
-  } catch {
-    isMemoryStore = true;
-    branchMeta.set("ALC1", { name: "Atteka Logistics", region: "WEST" });
-    rows = filterConsignments(memoryStore.getConsignments(), from, to, bookingBranch, billingParty);
+    rows = filterConsignments(normalizeList(consignments as any[]), from, to, bookingBranch, billingParty);
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load booking summary" }, { status: 500 });
   }
 
   const months = collectMonths(rows, from, to);
@@ -327,6 +315,6 @@ export async function GET(req: NextRequest) {
     success: true,
     count: rows.length,
     ...payload,
-    isMemoryStore: isMemoryStore || undefined
+    source: "mongodb"
   });
 }

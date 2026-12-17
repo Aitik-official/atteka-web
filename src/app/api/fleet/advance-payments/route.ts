@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { CompanyAdvancePayment } from "@/models/CompanyAdvancePayment";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -37,24 +36,8 @@ export async function GET(req: NextRequest) {
     }
     const data = await CompanyAdvancePayment.find(query).sort({ createdAt: -1 });
     return NextResponse.json({ success: true, count: data.length, data, source: "mongodb" });
-  } catch {
-    let list = [...(memoryStore.companyAdvances || [])];
-    if (documentNo) {
-      list = list.filter(
-        (d) =>
-          String(d.documentNo || "").toUpperCase().includes(documentNo) ||
-          String(d.tripsheetNo || "").toUpperCase().includes(documentNo)
-      );
-    }
-    if (vehicleNo && vehicleNo !== "SHOW ALL") {
-      list = list.filter((d) => String(d.vehicleNo || "").toUpperCase() === vehicleNo);
-    }
-    return NextResponse.json({
-      success: true,
-      count: list.length,
-      data: list,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load advance payments" }, { status: 500 });
   }
 }
 
@@ -88,31 +71,16 @@ export async function POST(req: NextRequest) {
       preparedBy: String(body.preparedBy || "ANISHA OZARKAR").trim()
     };
 
-    try {
-      await connectToDatabase();
-      const saved = await CompanyAdvancePayment.create(record);
-      return NextResponse.json(
-        { success: true, message: "Company advance payment saved", data: saved, source: "mongodb" },
-        { status: 201 }
-      );
-    } catch (err: any) {
-      // Unique conflict from Mongo should surface; other failures fall back
-      if (err?.code === 11000) {
-        return NextResponse.json({ error: `Document No ${documentNo} already exists` }, { status: 409 });
-      }
-      const memory = { ...record, _id: `adv-${Date.now()}`, createdAt: new Date().toISOString() };
-      memoryStore.companyAdvances.unshift(memory);
-      return NextResponse.json(
-        {
-          success: true,
-          message: "Company advance payment saved (Memory Store — Mongo unavailable)",
-          data: memory,
-          isMemoryStore: true
-        },
-        { status: 201 }
-      );
-    }
+    await connectToDatabase();
+    const saved = await CompanyAdvancePayment.create(record);
+    return NextResponse.json(
+      { success: true, message: "Company advance payment saved", data: saved, source: "mongodb" },
+      { status: 201 }
+    );
   } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error?.code === 11000) {
+      return NextResponse.json({ error: "Duplicate document number already exists" }, { status: 409 });
+    }
+    return NextResponse.json({ error: error.message || "Failed to save advance payment" }, { status: 500 });
   }
 }

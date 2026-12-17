@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { CompanyVoucherPayment } from "@/models/CompanyVoucherPayment";
 import { Vendor } from "@/models/Vendor";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -116,16 +115,7 @@ export async function GET(req: NextRequest) {
       if (code) vendorByCode.set(code, { ...v, vendorName: v.name || v.vendorName });
     }
 
-    const byNo = new Map<string, any>();
-    for (const v of vouchers as any[]) {
-      byNo.set(String(v.voucherNo || "").toUpperCase(), v);
-    }
-    for (const m of memoryStore.companyVouchers || []) {
-      const key = String(m.voucherNo || "").toUpperCase();
-      if (key && !byNo.has(key)) byNo.set(key, m);
-    }
-
-    const rows = Array.from(byNo.values())
+    const rows = (vouchers as any[])
       .map((v) => mapRow(v, vendorByName, vendorByCode))
       .filter((r) => matchesFilters(r, from, to, vendor));
 
@@ -135,25 +125,7 @@ export async function GET(req: NextRequest) {
       data: rows,
       source: "mongodb"
     });
-  } catch {
-    const vendorByName = new Map<string, any>();
-    const vendorByCode = new Map<string, any>();
-    for (const v of (memoryStore as any).vendorsList || []) {
-      const name = String(v.vendorName || v.name || "").toUpperCase();
-      const code = String(v.vendorCode || v.code || "").toUpperCase();
-      if (name) vendorByName.set(name, v);
-      if (code) vendorByCode.set(code, v);
-    }
-
-    const rows = (memoryStore.companyVouchers || [])
-      .map((v: any) => mapRow(v, vendorByName, vendorByCode))
-      .filter((r: ReturnType<typeof mapRow>) => matchesFilters(r, from, to, vendor));
-
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      data: rows,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load voucher-wise invoice report" }, { status: 500 });
   }
 }

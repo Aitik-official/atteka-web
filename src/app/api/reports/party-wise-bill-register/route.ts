@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { CustomerBill } from "@/models/CustomerBill";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -187,14 +186,7 @@ export async function GET(req: NextRequest) {
     }
 
     const bills = await CustomerBill.find(query).lean();
-    const byNo = new Map<string, any>();
-    for (const b of bills as any[]) byNo.set(String(b.billNumber || "").toUpperCase(), b);
-    for (const m of memoryStore.bills || []) {
-      const key = String(m.billNumber || "").toUpperCase();
-      if (key && !byNo.has(key)) byNo.set(key, m);
-    }
-
-    const filtered = Array.from(byNo.values()).filter((b) =>
+    const filtered = (bills as any[]).filter((b) =>
       matchesBill(b, from, to, billingBranch, collectionBranch, billingParty, billType)
     );
     const { data, totals } = aggregate(filtered);
@@ -206,17 +198,7 @@ export async function GET(req: NextRequest) {
       totals,
       source: "mongodb"
     });
-  } catch {
-    const filtered = (memoryStore.bills || []).filter((b: any) =>
-      matchesBill(b, from, to, billingBranch, collectionBranch, billingParty, billType)
-    );
-    const { data, totals } = aggregate(filtered);
-    return NextResponse.json({
-      success: true,
-      count: data.length,
-      data,
-      totals,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load party-wise bill register" }, { status: 500 });
   }
 }

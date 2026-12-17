@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { CustomerBill } from "@/models/CustomerBill";
 import { MoneyReceipt } from "@/models/MoneyReceipt";
-import { memoryStore } from "@/lib/memoryStore";
 
 const AGE_BUCKETS = [
   "d0_30",
@@ -325,16 +324,9 @@ export async function GET(req: NextRequest) {
       MoneyReceipt.find().lean().catch(() => [])
     ]);
 
-    const byNo = new Map<string, any>();
-    for (const b of bills as any[]) byNo.set(String(b.billNumber || "").toUpperCase(), b);
-    for (const m of memoryStore.bills || []) {
-      const key = String(m.billNumber || "").toUpperCase();
-      if (key && !byNo.has(key)) byNo.set(key, m);
-    }
-
-    const mrByBill = buildMrIndex([...(mrs as any[]), ...((memoryStore as any).moneyReceipts || [])]);
+    const mrByBill = buildMrIndex(mrs as any[]);
     const { data, totals } = aggregate(
-      Array.from(byNo.values()),
+      bills as any[],
       mrByBill,
       from,
       to,
@@ -354,28 +346,7 @@ export async function GET(req: NextRequest) {
       asOn: asOn.toISOString(),
       source: "mongodb"
     });
-  } catch {
-    const mrByBill = buildMrIndex((memoryStore as any).moneyReceipts || []);
-    const { data, totals } = aggregate(
-      memoryStore.bills || [],
-      mrByBill,
-      from,
-      to,
-      vertical,
-      billingBranch,
-      collectionBranch,
-      billingParty,
-      billType,
-      asOn
-    );
-
-    return NextResponse.json({
-      success: true,
-      count: data.length,
-      data,
-      totals,
-      asOn: asOn.toISOString(),
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load branch ageing report" }, { status: 500 });
   }
 }

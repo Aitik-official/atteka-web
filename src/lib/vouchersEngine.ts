@@ -63,81 +63,6 @@ export function nextDebitVoucherNumber(branch?: string | null) {
 
 async function ensureVoucherSeeds() {
   await connectToDatabase();
-  const count = await FinanceVoucher.countDocuments();
-  if (count >= 20) return;
-
-  const today = new Date();
-  const kinds: FinanceVoucherKind[] = [
-    "DEBIT",
-    "CREDIT",
-    "JOURNAL",
-    "CONTRA",
-    "VENDOR_INVOICE",
-    "VENDOR_PAYMENT"
-  ];
-  const parties = [
-    "NORTHBOUND FUELS",
-    "METRO TYRE DEPOT",
-    "COASTAL TOLL SERVICES",
-    "ATLAS SPARES TRADING",
-    "GATEWAY WORKSHOP SERVICES"
-  ];
-
-  for (let i = 0; i < 24; i++) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - (i % 18) - 1);
-    const kind = kinds[i % kinds.length];
-    const amount = Number((2450 + (i % 9) * 1875 + (i % 5) * 320.5).toFixed(2));
-    const party = parties[i % parties.length];
-    const prefix =
-      kind === "DEBIT"
-        ? "DVALC126"
-        : kind === "CREDIT"
-          ? "CRALC126"
-          : kind === "JOURNAL"
-            ? "JVALC126"
-            : kind === "CONTRA"
-              ? "CNALC126"
-              : kind === "VENDOR_INVOICE"
-                ? "VIALC126"
-                : "VPALC126";
-    const voucherNumber = `${prefix}${String(26082000 + i).slice(-5)}`;
-    await FinanceVoucher.updateOne(
-      { voucherNumber },
-      {
-        $setOnInsert: {
-          voucherNumber,
-          voucherKind: kind,
-          voucherType:
-            kind === "DEBIT"
-              ? VOUCHER_MASTERS.debitTypes[i % 4]
-              : kind === "JOURNAL"
-                ? VOUCHER_MASTERS.journalTypes[i % 4]
-                : kind,
-          voucherDate: d,
-          branch: i % 4 === 0 ? "ALC2" : "ALC1",
-          party,
-          payTo: party,
-          amount,
-          taxableAmount: amount,
-          netPayable: amount,
-          documentNo: `DOC${String(26091000 + i)}`,
-          invoiceNo: kind.includes("VENDOR") || kind === "DEBIT_NOTE" ? `INV/ALC1/${String(2607000 + i)}` : "",
-          narration: `BEING ${kind} ENTRY FOR ${party}`,
-          status: "Active",
-          preparedBy: "AL002",
-          entryBy: "AL002",
-          modeOfTransaction:
-            kind === "CREDIT" || (kind === "DEBIT" && i % 4 !== 1) ? "Cash" : "NEFT",
-          cashBankAccount:
-            kind === "CREDIT" || (kind === "DEBIT" && i % 4 !== 1)
-              ? "CASH - Cash on Hand"
-              : "HDFC - HDFC Bank Operating A/c"
-        }
-      },
-      { upsert: true }
-    );
-  }
 }
 
 function mapListRow(v: any, idx = 0) {
@@ -247,24 +172,12 @@ export async function listAccounts() {
 
 export async function listVendorsForVouchers() {
   await connectToDatabase();
-  try {
-    const rows = await Vendor.find().sort({ vendorCode: 1 }).limit(80);
-    if (rows.length) {
-      return rows.map((v: any) => {
-        const code = String(v.vendorCode || v.code || "").trim();
-        const name = String(v.name || v.vendorName || "Vendor").trim();
-        return { code, name, label: code ? `${code} - ${name}` : name, entity: "Vendor" as const };
-      });
-    }
-  } catch {
-    /* fallback */
-  }
-  return [
-    { code: "VND0001", name: "ATLAS SPARES TRADING", label: "VND0001 - ATLAS SPARES TRADING", entity: "Vendor" as const },
-    { code: "VND0002", name: "METRO TYRE SUPPLIES", label: "VND0002 - METRO TYRE SUPPLIES", entity: "Vendor" as const },
-    { code: "VND0003", name: "COASTAL FUEL AGENCY", label: "VND0003 - COASTAL FUEL AGENCY", entity: "Vendor" as const },
-    { code: "VND0004", name: "GATEWAY WORKSHOP SERVICES", label: "VND0004 - GATEWAY WORKSHOP SERVICES", entity: "Vendor" as const }
-  ];
+  const rows = await Vendor.find().sort({ vendorCode: 1 }).limit(80);
+  return rows.map((v: any) => {
+    const code = String(v.vendorCode || v.code || "").trim();
+    const name = String(v.name || v.vendorName || "Vendor").trim();
+    return { code, name, label: code ? `${code} - ${name}` : name, entity: "Vendor" as const };
+  });
 }
 
 export async function listPaidToMaster() {
@@ -272,32 +185,35 @@ export async function listPaidToMaster() {
   const parties: { code: string; name: string; label: string; entity: "Vendor" | "Customer" | "Staff" }[] =
     vendors.map((v) => ({ ...v, entity: "Vendor" as const }));
 
-  try {
-    const { Customer } = await import("@/models/Customer");
-    await connectToDatabase();
-    const customers = await Customer.find().sort({ customerCode: 1 }).limit(80).lean();
-    for (const c of customers as any[]) {
-      const code = String(c.customerCode || c.code || "").trim();
-      const name = String(c.customerName || c.name || "Customer").trim();
-      if (!name) continue;
-      parties.push({
-        code,
-        name,
-        label: code ? `${code} - ${name}` : name,
-        entity: "Customer"
-      });
-    }
-  } catch {
-    /* optional */
+  const { Customer } = await import("@/models/Customer");
+  const { Employee } = await import("@/models/Employee");
+  await connectToDatabase();
+  const [customers, employees] = await Promise.all([
+    Customer.find().sort({ customerCode: 1 }).limit(80).lean(),
+    Employee.find().sort({ employeeCode: 1 }).limit(80).lean()
+  ]);
+  for (const c of customers as any[]) {
+    const code = String(c.customerCode || c.code || "").trim();
+    const name = String(c.customerName || c.name || "Customer").trim();
+    if (!name) continue;
+    parties.push({
+      code,
+      name,
+      label: code ? `${code} - ${name}` : name,
+      entity: "Customer"
+    });
   }
-
-  // Staff master (static replica list)
-  const staff = [
-    { code: "STF001", name: "ANISHA OZARKAR", label: "STF001 - ANISHA OZARKAR", entity: "Staff" as const },
-    { code: "STF002", name: "AL002 ADMINISTRATOR", label: "STF002 - AL002 ADMINISTRATOR", entity: "Staff" as const },
-    { code: "STF003", name: "VIJAY MORE", label: "STF003 - VIJAY MORE", entity: "Staff" as const }
-  ];
-  parties.push(...staff);
+  for (const e of employees as any[]) {
+    const code = String(e.employeeCode || "").trim();
+    const name = String(e.employeeName || "").trim();
+    if (!name) continue;
+    parties.push({
+      code,
+      name,
+      label: code ? `${code} - ${name}` : name,
+      entity: "Staff"
+    });
+  }
   return parties;
 }
 

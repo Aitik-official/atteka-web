@@ -1,7 +1,6 @@
 import { connectToDatabase } from "@/lib/mongodb";
 import { CustomerBill } from "@/models/CustomerBill";
 import { Customer } from "@/models/Customer";
-import { memoryStore } from "@/lib/memoryStore";
 
 function fmtDate(d?: Date | string | null) {
   if (!d) return "";
@@ -42,19 +41,11 @@ export type GstAddressOption = {
 async function findBillDoc(billNo: string) {
   const no = String(billNo || "").trim().toUpperCase();
   if (!no) return null;
-  try {
-    await connectToDatabase();
-    const bill = await CustomerBill.findOne({
-      billNumber: { $regex: `^${no.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" }
-    });
-    if (bill) return { bill, source: "mongodb" as const };
-  } catch {
-    /* memory */
-  }
-  const mem = (memoryStore as any).customerBills || (memoryStore as any).bills || [];
-  const list = Array.isArray(mem) ? mem : [];
-  const bill = list.find((b: any) => String(b.billNumber || "").toUpperCase() === no);
-  return bill ? { bill, source: "memory" as const } : null;
+  await connectToDatabase();
+  const bill = await CustomerBill.findOne({
+    billNumber: { $regex: `^${no.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" }
+  });
+  return bill ? { bill, source: "mongodb" as const } : null;
 }
 
 export async function getBillForRemarkAddress(billNo: string) {
@@ -145,26 +136,12 @@ export async function updateBillRemarkAddress(input: {
   if (input.city !== undefined) patch.city = String(input.city || "").trim().toUpperCase();
   if (input.pinCode !== undefined) patch.pinCode = String(input.pinCode || "").trim();
 
-  try {
-    await connectToDatabase();
-    const updated = await CustomerBill.findOneAndUpdate(
-      { billNumber: { $regex: `^${no.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" } },
-      { $set: patch },
-      { new: true }
-    );
-    if (!updated) throw Object.assign(new Error(`Bill ${no} not found`), { status: 404 });
-    return { ...mapBill(updated), source: "mongodb" as const };
-  } catch (err: any) {
-    if (err?.status === 404) throw err;
-    // memory fallback
-    const memKey = (memoryStore as any).customerBills ? "customerBills" : null;
-    if (memKey && Array.isArray((memoryStore as any)[memKey])) {
-      const list = (memoryStore as any)[memKey] as any[];
-      const idx = list.findIndex((b) => String(b.billNumber || "").toUpperCase() === no);
-      if (idx < 0) throw Object.assign(new Error(`Bill ${no} not found`), { status: 404 });
-      list[idx] = { ...list[idx], ...patch };
-      return { ...mapBill(list[idx]), source: "memory" as const, isMemoryStore: true };
-    }
-    throw err?.status ? err : Object.assign(new Error(err?.message || "Failed to update bill"), { status: 500 });
-  }
+  await connectToDatabase();
+  const updated = await CustomerBill.findOneAndUpdate(
+    { billNumber: { $regex: `^${no.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" } },
+    { $set: patch },
+    { new: true }
+  );
+  if (!updated) throw Object.assign(new Error(`Bill ${no} not found`), { status: 404 });
+  return { ...mapBill(updated), source: "mongodb" as const };
 }

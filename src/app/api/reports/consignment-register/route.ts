@@ -3,7 +3,6 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { Consignment } from "@/models/Consignment";
 import { CustomerBill } from "@/models/CustomerBill";
 import { TripSheet } from "@/models/TripSheet";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -133,26 +132,10 @@ export async function GET(req: NextRequest) {
       tripByNo.set(String(t.tripSheetNo || "").toUpperCase(), t);
     }
 
-    // overlay memory consignments in range
-    const mem = memoryStore.getConsignments();
-    const byDocket = new Map<string, any>();
-    for (const c of consignments) {
+    let rows = consignments.map((c) => {
       const obj = typeof c.toObject === "function" ? c.toObject() : c;
-      byDocket.set(String(obj.docketNo || "").toUpperCase(), obj);
-    }
-    for (const m of mem) {
-      const key = String(m.docketNo || "").toUpperCase();
-      const booked = m.bookingDate ? new Date(m.bookingDate) : null;
-      if (from && booked && booked < from) continue;
-      if (to && booked) {
-        const end = new Date(to);
-        end.setHours(23, 59, 59, 999);
-        if (booked > end) continue;
-      }
-      if (!byDocket.has(key)) byDocket.set(key, m);
-    }
-
-    let rows = Array.from(byDocket.values()).map((c) => mapRow(c, billByDocket, tripByNo));
+      return mapRow(obj, billByDocket, tripByNo);
+    });
     if (undeliveredOnly) {
       rows = rows.filter((r) => !/DELIVER|BILLED/i.test(String(r.status || "")));
     }
@@ -166,50 +149,7 @@ export async function GET(req: NextRequest) {
       data: rows,
       source: "mongodb"
     });
-  } catch {
-    const mem = memoryStore.getConsignments();
-    const billByDocket = new Map<string, any>();
-    for (const b of memoryStore.bills || []) {
-      for (const dn of b.consignments || []) billByDocket.set(String(dn).toUpperCase(), b);
-    }
-    const tripByNo = new Map<string, any>();
-    for (const t of memoryStore.tripSheets || []) {
-      tripByNo.set(String(t.tripSheetNo || "").toUpperCase(), t);
-    }
-
-    let rows = mem
-      .filter((m) => {
-        const booked = m.bookingDate ? new Date(m.bookingDate) : null;
-        if (from && booked && booked < from) return false;
-        if (to && booked) {
-          const end = new Date(to);
-          end.setHours(23, 59, 59, 999);
-          if (booked > end) return false;
-        }
-        if (bookingBranch && !/show all/i.test(bookingBranch)) {
-          if (!String(m.bookingBranch || "").toUpperCase().includes(bookingBranch.replace(/^-+|-+$/g, "")))
-            return false;
-        }
-        if (billingParty && !/show all/i.test(billingParty)) {
-          if (!String(m.billingParty || "").toUpperCase().includes(billingParty.replace(/^-+|-+$/g, "")))
-            return false;
-        }
-        return true;
-      })
-      .map((c) => mapRow(c, billByDocket, tripByNo));
-
-    if (undeliveredOnly) {
-      rows = rows.filter((r) => !/DELIVER|BILLED/i.test(String(r.status || "")));
-    }
-    if (deliveredOnly) {
-      rows = rows.filter((r) => /DELIVER|BILLED/i.test(String(r.status || "")));
-    }
-
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      data: rows,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load consignment register" }, { status: 500 });
   }
 }

@@ -105,11 +105,18 @@ export default function EmployeeProfilePage() {
   const load = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/employees");
-      const data = await res.json();
-      const list = data.data || [];
+      const [meRes, empRes] = await Promise.all([
+        fetch("/api/auth/me").then((r) => r.json()).catch(() => null),
+        fetch("/api/employees").then((r) => r.json())
+      ]);
+      const list = empRes?.data || [];
+      const currentUserId = String(meRes?.user?.userId || "").trim().toUpperCase();
       const me =
-        list.find((e: any) => String(e.employeeCode || "").toUpperCase() === "AL002") || list[0];
+        (currentUserId
+          ? list.find((e: any) => String(e.employeeCode || "").toUpperCase() === currentUserId)
+          : null) ||
+        list.find((e: any) => String(e.employeeCode || "").toUpperCase() === "AL002") ||
+        list[0];
       if (!me) {
         setFeedback({ type: "error", message: "Employee profile not found." });
         return;

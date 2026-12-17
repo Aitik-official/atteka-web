@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { TripSettlement } from "@/models/TripSettlement";
-import { memoryStore } from "@/lib/memoryStore";
 import {
   finalizeTripSettlement,
   getSettlementDetail,
@@ -83,25 +82,8 @@ export async function GET(req: NextRequest) {
     }
     const data = await TripSettlement.find(query).sort({ createdAt: -1 });
     return NextResponse.json({ success: true, count: data.length, data, source: "mongodb" });
-  } catch {
-    let list = [...(memoryStore.tripSettlements || [])];
-    if (documentNo) {
-      list = list.filter(
-        (d) =>
-          String(d.documentNo || "").toUpperCase().includes(documentNo) ||
-          String(d.tripsheetNo || "").toUpperCase().includes(documentNo)
-      );
-    }
-    if (vehicleNo && vehicleNo !== "SHOW ALL") {
-      list = list.filter((d) => String(d.vehicleNo || "").toUpperCase() === vehicleNo);
-    }
-    if (status) list = list.filter((d) => String(d.status || "").toUpperCase() === status);
-    return NextResponse.json({
-      success: true,
-      count: list.length,
-      data: list,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load trip settlements" }, { status: 500 });
   }
 }
 
@@ -112,12 +94,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         success: true,
-        message: result.isMemoryStore
-          ? "Trip settlement finalized (Memory Store — Mongo unavailable)"
-          : "Trip settlement finalized",
+        message: "Trip settlement finalized",
         data: result.saved,
-        isMemoryStore: result.isMemoryStore || false,
-        source: result.isMemoryStore ? "memory" : "mongodb"
+        source: "mongodb"
       },
       { status: 201 }
     );

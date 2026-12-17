@@ -3,7 +3,6 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { Consignment } from "@/models/Consignment";
 import { CustomerBill } from "@/models/CustomerBill";
 import { TripSheet } from "@/models/TripSheet";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -179,21 +178,7 @@ export async function GET(req: NextRequest) {
       tripByNo.set(String(t.tripSheetNo || "").toUpperCase(), t);
     }
 
-    const byDocket = new Map<string, any>();
-    for (const c of consignments as any[]) {
-      byDocket.set(String(c.docketNo || "").toUpperCase(), c);
-    }
-    for (const m of memoryStore.getConsignments()) {
-      const key = String(m.docketNo || "").toUpperCase();
-      if (!key) continue;
-      const existing = byDocket.get(key);
-      if (!existing) byDocket.set(key, m);
-      else if (Object.prototype.hasOwnProperty.call(m, "podUrl")) {
-        byDocket.set(key, { ...existing, ...m, podUrl: m.podUrl });
-      }
-    }
-
-    const rows = Array.from(byDocket.values())
+    const rows = (consignments as any[])
       .map((c) => mapRow(c, billByDocket, tripByNo))
       .filter((r) => matchesFilters(r, from, to, bookingBranch, billingParty, statusFilter));
 
@@ -204,27 +189,7 @@ export async function GET(req: NextRequest) {
       data: rows,
       source: "mongodb"
     });
-  } catch {
-    const billByDocket = new Map<string, any>();
-    for (const b of memoryStore.bills || []) {
-      for (const dn of b.consignments || []) billByDocket.set(String(dn).toUpperCase(), b);
-    }
-    const tripByNo = new Map<string, any>();
-    for (const t of memoryStore.tripSheets || []) {
-      tripByNo.set(String(t.tripSheetNo || "").toUpperCase(), t);
-    }
-
-    const rows = memoryStore
-      .getConsignments()
-      .map((c) => mapRow(c, billByDocket, tripByNo))
-      .filter((r) => matchesFilters(r, from, to, bookingBranch, billingParty, statusFilter));
-
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      summary: buildSummary(rows),
-      data: rows,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load DSR report" }, { status: 500 });
   }
 }

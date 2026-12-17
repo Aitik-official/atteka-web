@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { storageService } from "@/services/storageService";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Consignment } from "@/models/Consignment";
-import { memoryStore } from "@/lib/memoryStore";
 
 export async function POST(req: NextRequest) {
   try {
@@ -40,55 +39,17 @@ export async function POST(req: NextRequest) {
       status: "DELIVERED"
     };
 
-    let mongoUpdated = false;
-    try {
-      await connectToDatabase();
-      const updated = await Consignment.findOneAndUpdate(
-        { docketNo: cleanDocket },
-        { $set: patch },
-        { new: true }
+    await connectToDatabase();
+    const updated = await Consignment.findOneAndUpdate(
+      { docketNo: cleanDocket },
+      { $set: patch },
+      { new: true }
+    );
+    if (!updated) {
+      return NextResponse.json(
+        { error: `Consignment ${cleanDocket} not found in database` },
+        { status: 404 }
       );
-      mongoUpdated = !!updated;
-    } catch {
-      mongoUpdated = false;
-    }
-
-    // Always sync memory — trip-sheet CNs often live only in memory
-    const memUpdated = memoryStore.updateConsignment(cleanDocket, patch);
-    if (!memUpdated && !mongoUpdated) {
-      // Create a minimal memory row so bill gen can see this POD
-      memoryStore.addConsignment({
-        docketNo: cleanDocket,
-        bookingDate: new Date().toISOString().slice(0, 10),
-        bookingType: "NORMAL",
-        bookingBranch: "ALC1",
-        billingParty: "",
-        paymentBasis: "TBB",
-        serviceType: "FTL",
-        fromLocation: "",
-        toLocation: "",
-        consignor: { name: "" },
-        consignee: { name: "" },
-        packageDetails: {
-          packageType: "BOX",
-          productDescription: "",
-          packagesCount: 0,
-          actualWeight: 0,
-          chargedWeight: 0
-        },
-        financials: {
-          freightAmount: 0,
-          loadingCharge: 0,
-          subTotal: 0,
-          gstRate: 5,
-          gstAmount: 0,
-          grandTotal: 0
-        },
-        status: patch.status,
-        podUrl: patch.podUrl,
-        podFileName: patch.podFileName,
-        podUploadedAt: patch.podUploadedAt
-      });
     }
 
     return NextResponse.json({

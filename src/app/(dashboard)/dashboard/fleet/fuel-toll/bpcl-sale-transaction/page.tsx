@@ -172,7 +172,6 @@ export default function BpclSaleTransactionPage() {
       setRows(list);
       setTotals(data.totals || { productQty: 0, transactionAmount: 0 });
       setStep("report");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — showing memory fallback");
       if (alsoExport) {
         // export uses latest list immediately (state may not have flushed)
         const headers = [
@@ -296,12 +295,12 @@ export default function BpclSaleTransactionPage() {
       }
       if (data.data?.transactionId) {
         toast.document("BPCL transaction saved", {
-          title: data.isMemoryStore ? "BPCL (Memory)" : "BPCL Sale",
+          title: "BPCL Sale",
           code: data.data.transactionId
         });
       } else {
         toast.success("BPCL transaction saved", {
-          title: data.isMemoryStore ? "BPCL (Memory)" : "BPCL Sale"
+          title: "BPCL Sale"
         });
       }
       setShowEdit(false);

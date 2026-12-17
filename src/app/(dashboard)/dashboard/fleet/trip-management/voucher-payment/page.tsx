@@ -183,7 +183,7 @@ export default function VoucherPaymentPage() { const [vendors, setVendors] = use
       });
 
       toast.document(`Voucher payment submitted`, {
-        title: data.isMemoryStore ? "Voucher (Memory)" : "Voucher Payment",
+        title: "Voucher Payment",
         code: voucherNo
       });
 

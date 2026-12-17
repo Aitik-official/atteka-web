@@ -1,15 +1,19 @@
 import { NextResponse } from "next/server";
-import { memoryStore } from "@/lib/memoryStore";
-
-function getConfig() {
-  if (!(memoryStore as any).emailConfig) {
-    (memoryStore as any).emailConfig = { hostName: "", portNo: "" };
-  }
-  return (memoryStore as any).emailConfig as { hostName: string; portNo: string };
-}
+import { connectToDatabase } from "@/lib/mongodb";
+import { EmailConfig } from "@/models/EmailConfig";
 
 export async function GET() {
-  return NextResponse.json({ success: true, data: getConfig() });
+  try {
+    await connectToDatabase();
+    const doc: any = await EmailConfig.findOne({ configKey: "DEFAULT" }).lean();
+    return NextResponse.json({
+      success: true,
+      source: "db",
+      data: { hostName: doc?.hostName || "", portNo: doc?.portNo || "" }
+    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error?.message || "Failed to load email config" }, { status: 500 });
+  }
 }
 
 export async function POST(req: Request) {
@@ -19,13 +23,19 @@ export async function POST(req: Request) {
       hostName: String(body.hostName || "").trim(),
       portNo: String(body.portNo || "").trim()
     };
-    (memoryStore as any).emailConfig = next;
+    await connectToDatabase();
+    const saved: any = await EmailConfig.findOneAndUpdate(
+      { configKey: "DEFAULT" },
+      { $set: next },
+      { upsert: true, new: true }
+    ).lean();
     return NextResponse.json({
       success: true,
+      source: "db",
       message: "E-Mail configuration saved",
-      data: next
+      data: { hostName: saved?.hostName || next.hostName, portNo: saved?.portNo || next.portNo }
     });
   } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: error?.message || "Failed to save email config" }, { status: 500 });
   }
 }

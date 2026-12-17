@@ -153,7 +153,6 @@ export default function SubmittedOsWithoutOnAccountPage() {
       setPage(1);
       setFindText("");
       setStep("report");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
       if (alsoExport) exportCsv(data.data || []);
     } catch {
       toast.error("Failed to load Submitted O/S Detail [Without On Account]");

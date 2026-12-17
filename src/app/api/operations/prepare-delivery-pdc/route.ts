@@ -15,106 +15,6 @@ type Row = {
   ewayBillNo: string;
 };
 
-/** Fabricated delivery-PDC dockets — not client production data. */
-const DEMO_ROWS: Row[] = [
-  {
-    id: "dp-1",
-    docketNo: "ALC12660633",
-    docketDate: "2026-11-10",
-    docketDateLabel: "10/11/2026",
-    bookingBranch: "ALC1",
-    consigneeName: "NORTHBOUND FREIGHT PVT LTD",
-    pkgsTotal: 1,
-    weightTotal: 9000,
-    vehicleNo: "MH46BB6094",
-    ewayBillNo: "-"
-  },
-  {
-    id: "dp-2",
-    docketNo: "ALC12660617",
-    docketDate: "2026-11-09",
-    docketDateLabel: "09/11/2026",
-    bookingBranch: "ALC1",
-    consigneeName: "METRO LOGISTICS PARTNERS",
-    pkgsTotal: 1,
-    weightTotal: 8500,
-    vehicleNo: "MH46DC4316",
-    ewayBillNo: "-"
-  },
-  {
-    id: "dp-3",
-    docketNo: "ALC12660634",
-    docketDate: "2026-11-08",
-    docketDateLabel: "08/11/2026",
-    bookingBranch: "ALC1",
-    consigneeName: "COASTAL CARGO SOLUTIONS",
-    pkgsTotal: 1,
-    weightTotal: 6000,
-    vehicleNo: "MH12AB1201",
-    ewayBillNo: "-"
-  },
-  {
-    id: "dp-4",
-    docketNo: "ALC12660635",
-    docketDate: "2026-11-07",
-    docketDateLabel: "07/11/2026",
-    bookingBranch: "ALC1",
-    consigneeName: "GATEWAY DISTRIBUTION CO",
-    pkgsTotal: 2,
-    weightTotal: 7200,
-    vehicleNo: "MH04CD3402",
-    ewayBillNo: "-"
-  },
-  {
-    id: "dp-5",
-    docketNo: "ALC12660636",
-    docketDate: "2026-11-06",
-    docketDateLabel: "06/11/2026",
-    bookingBranch: "ALC1",
-    consigneeName: "NORTHBOUND FREIGHT PVT LTD",
-    pkgsTotal: 1,
-    weightTotal: 0,
-    vehicleNo: "MH46BB6095",
-    ewayBillNo: "-"
-  },
-  {
-    id: "dp-6",
-    docketNo: "ALC12660637",
-    docketDate: "2026-11-05",
-    docketDateLabel: "05/11/2026",
-    bookingBranch: "ALC2",
-    consigneeName: "METRO LOGISTICS PARTNERS",
-    pkgsTotal: 1,
-    weightTotal: 0,
-    vehicleNo: "GJ05EF5601",
-    ewayBillNo: "-"
-  },
-  {
-    id: "dp-7",
-    docketNo: "ALC12660638",
-    docketDate: "2026-11-04",
-    docketDateLabel: "04/11/2026",
-    bookingBranch: "ALC1",
-    consigneeName: "COASTAL CARGO SOLUTIONS",
-    pkgsTotal: 1,
-    weightTotal: 6500,
-    vehicleNo: "MH15GH7803",
-    ewayBillNo: "-"
-  },
-  {
-    id: "dp-8",
-    docketNo: "ALC12660639",
-    docketDate: "2026-11-03",
-    docketDateLabel: "03/11/2026",
-    bookingBranch: "ALC1",
-    consigneeName: "GATEWAY DISTRIBUTION CO",
-    pkgsTotal: 1,
-    weightTotal: 9000,
-    vehicleNo: "MH46DC4317",
-    ewayBillNo: "-"
-  }
-];
-
 function toIso(d: Date) {
   return d.toISOString().slice(0, 10);
 }
@@ -128,9 +28,6 @@ function fmtDate(d: Date | string | undefined) {
 
 function mapDoc(doc: any): Row {
   const raw = doc.bookingDate || doc.createdAt || new Date();
-  const hash = String(doc.docketNo || "")
-    .split("")
-    .reduce((s: number, ch: string) => s + ch.charCodeAt(0), 0);
   return {
     id: String(doc._id || doc.docketNo),
     docketNo: String(doc.docketNo || "").toUpperCase(),
@@ -140,7 +37,7 @@ function mapDoc(doc: any): Row {
     consigneeName: String(doc.consignee?.name || doc.billingParty || "").toUpperCase(),
     pkgsTotal: Number(doc.packageDetails?.packagesCount || 1),
     weightTotal: Number(doc.packageDetails?.actualWeight || doc.packageDetails?.chargedWeight || 0),
-    vehicleNo: String(doc.vehicleNo || `MH${String(10 + (hash % 89)).padStart(2, "0")}AB${1000 + (hash % 9000)}`),
+    vehicleNo: String(doc.vehicleNo || "-"),
     ewayBillNo: String(doc.ewayBillNo || "-")
   };
 }
@@ -167,14 +64,7 @@ export async function GET(req: NextRequest) {
     }
 
     const docs = await Consignment.find(query).sort({ bookingDate: -1 }).limit(300);
-    let rows = docs.map(mapDoc);
-
-    if (!rows.length) {
-      const { ensureExceptionalSeedData } = await import("@/lib/exceptionalOpsEngine");
-      await ensureExceptionalSeedData();
-      const seeded = await Consignment.find(query).sort({ bookingDate: -1 }).limit(300);
-      rows = seeded.map(mapDoc);
-    }
+    const rows = docs.map(mapDoc);
 
     return NextResponse.json({ success: true, data: rows, total: rows.length, source: "db" });
   } catch (error: any) {

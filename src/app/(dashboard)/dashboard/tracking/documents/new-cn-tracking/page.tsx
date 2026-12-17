@@ -117,7 +117,6 @@ export default function NewCnTrackingPage() {
       setSummary(data.summary || { total: 0, booked: 0, inTransit: 0, delivered: 0 });
       setPage(1);
       setStep("results");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
     } catch {
       toast.error("Failed to load tracking results");
     } finally {

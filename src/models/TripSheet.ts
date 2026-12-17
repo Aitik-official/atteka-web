@@ -41,6 +41,7 @@ export interface ITripSheet extends Document {
   sheetKind?: "THC" | "PICKUP_PDC" | "DELIVERY_PDC" | "TRIP";
   manualPdcNo?: string;
   advancePayableBranch?: string;
+  balancePayableBranch?: string;
   route?: string;
   cancelReason?: string;
   exceptionalRemark?: string;
@@ -104,6 +105,7 @@ const TripSheetSchema = new Schema<ITripSheet>(
     },
     manualPdcNo: { type: String, uppercase: true },
     advancePayableBranch: { type: String, uppercase: true },
+    balancePayableBranch: { type: String, uppercase: true },
     route: { type: String },
     cancelReason: { type: String },
     exceptionalRemark: { type: String },

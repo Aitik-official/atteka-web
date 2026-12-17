@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { BankOperation } from "@/models/BankOperation";
 import { bankService } from "@/services/bankService";
-import { memoryStore } from "@/lib/memoryStore";
 
 export async function POST(req: NextRequest) {
   try {
@@ -34,27 +33,15 @@ export async function POST(req: NextRequest) {
       notes: remarks
     };
 
-    try {
-      await connectToDatabase();
-      const dbRecord = await BankOperation.create(record);
-      return NextResponse.json({
-        success: true,
-        data: dbRecord,
-        isSimulated: true,
-        source: "mongodb",
-        message: paymentResult.message
-      });
-    } catch {
-      const memory = { ...record, _id: `bop-${Date.now()}`, createdAt: new Date() };
-      memoryStore.bankOps.unshift(memory);
-      return NextResponse.json({
-        success: true,
-        data: memory,
-        isSimulated: true,
-        isMemoryStore: true,
-        message: paymentResult.message
-      });
-    }
+    await connectToDatabase();
+    const dbRecord = await BankOperation.create(record);
+    return NextResponse.json({
+      success: true,
+      data: dbRecord,
+      isSimulated: true,
+      source: "mongodb",
+      message: paymentResult.message
+    });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -65,7 +52,7 @@ export async function GET() {
     await connectToDatabase();
     const history = await BankOperation.find().sort({ createdAt: -1 });
     return NextResponse.json({ success: true, count: history.length, data: history });
-  } catch {
-    return NextResponse.json({ success: true, count: memoryStore.bankOps.length, data: memoryStore.bankOps });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to fetch bank payment history" }, { status: 500 });
   }
 }

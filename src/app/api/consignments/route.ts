@@ -2,82 +2,32 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Consignment } from "@/models/Consignment";
 import { ConsignmentSchema } from "@/lib/validations";
-import { memoryStore } from "@/lib/memoryStore";
 import { postConsignmentLedger } from "@/lib/booksEngine";
 import { RBAC, requireApiSession } from "@/lib/rbac";
 
-function applyListFilters(list: any[], search: string, status: string | null) {
-  let next = [...list];
-  if (search) {
-    next = next.filter(
-      (c) =>
-        String(c.docketNo || "").toLowerCase().includes(search) ||
-        String(c.billingParty || "").toLowerCase().includes(search) ||
-        String(c.fromLocation || "").toLowerCase().includes(search) ||
-        String(c.toLocation || "").toLowerCase().includes(search)
-    );
-  }
-  if (status) next = next.filter((c) => c.status === status);
-  return next;
-}
-
-/** Overlay memory trip/POD updates onto Mongo rows; keep memory-only CNs. */
-function mergeWithMemory(mongoDocs: any[]) {
-  const memory = memoryStore.getConsignments();
-  const byDocket = new Map<string, any>();
-
-  for (const doc of mongoDocs) {
-    const key = String(doc.docketNo || "").toUpperCase();
-    byDocket.set(key, typeof doc.toObject === "function" ? doc.toObject() : { ...doc });
-  }
-
-  for (const mem of memory) {
-    const key = String(mem.docketNo || "").toUpperCase();
-    const existing = byDocket.get(key);
-    if (!existing) {
-      byDocket.set(key, { ...mem });
-      continue;
-    }
-    // Memory wins for trip/POD lifecycle so a new trip can clear prior POD
-    const memHasTrip = Object.prototype.hasOwnProperty.call(mem, "tripSheetNo");
-    const memHasPod = Object.prototype.hasOwnProperty.call(mem, "podUrl");
-    byDocket.set(key, {
-      ...existing,
-      ...mem,
-      tripSheetNo: memHasTrip ? mem.tripSheetNo || "" : existing.tripSheetNo,
-      podUrl: memHasPod ? mem.podUrl || "" : existing.podUrl || "",
-      podFileName: mem.podFileName ?? existing.podFileName ?? "",
-      podUploadedAt: mem.podUploadedAt ?? existing.podUploadedAt ?? "",
-      status: mem.tripSheetNo || memHasPod ? (mem.status || existing.status) : existing.status,
-      billingParty: mem.billingParty || existing.billingParty,
-      consignor: { ...(existing.consignor || {}), ...(mem.consignor || {}) },
-      consignee: { ...(existing.consignee || {}), ...(mem.consignee || {}) }
-    });
-  }
-
-  return Array.from(byDocket.values()).sort((a, b) => {
-    const da = new Date(a.createdAt || a.bookingDate || 0).getTime();
-    const db = new Date(b.createdAt || b.bookingDate || 0).getTime();
-    return db - da;
-  });
-}
-
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const search = (searchParams.get("search") || "").toLowerCase();
+  const search = (searchParams.get("search") || "").trim();
   const status = searchParams.get("status");
 
   try {
     await connectToDatabase();
     const query: any = {};
     if (status) query.status = status;
+    if (search) {
+      const rx = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+      query.$or = [
+        { docketNo: rx },
+        { billingParty: rx },
+        { fromLocation: rx },
+        { toLocation: rx }
+      ];
+    }
 
-    const consignments = await Consignment.find(query).sort({ createdAt: -1 });
-    const merged = applyListFilters(mergeWithMemory(consignments), search, null);
-    return NextResponse.json({ success: true, count: merged.length, data: merged });
-  } catch {
-    const list = applyListFilters(memoryStore.getConsignments(), search, status);
-    return NextResponse.json({ success: true, count: list.length, data: list, isMemoryStore: true });
+    const consignments = await Consignment.find(query).sort({ createdAt: -1 }).lean();
+    return NextResponse.json({ success: true, count: consignments.length, data: consignments });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load consignments" }, { status: 500 });
   }
 }
 
@@ -185,83 +135,64 @@ export async function POST(req: NextRequest) {
       status
     };
 
-    try {
-      await connectToDatabase();
-      let savedConsignment;
+    await connectToDatabase();
+    let savedConsignment;
 
-      // Prefer updating an existing draft by id / previous temp docket, then by docketNo
-      const draftId = data.draftId;
-      const previousDocketNo = data.previousDocketNo?.trim().toUpperCase();
+    // Prefer updating an existing draft by id / previous temp docket, then by docketNo
+    const draftId = data.draftId;
+    const previousDocketNo = data.previousDocketNo?.trim().toUpperCase();
 
-      if (draftId) {
-        savedConsignment = await Consignment.findByIdAndUpdate(draftId, { $set: payload }, { new: true });
-      }
+    if (draftId) {
+      savedConsignment = await Consignment.findByIdAndUpdate(draftId, { $set: payload }, { new: true });
+    }
 
-      if (!savedConsignment && previousDocketNo) {
+    if (!savedConsignment && previousDocketNo) {
+      savedConsignment = await Consignment.findOneAndUpdate(
+        { docketNo: previousDocketNo },
+        { $set: payload },
+        { new: true }
+      );
+    }
+
+    if (!savedConsignment) {
+      const existing = await Consignment.findOne({ docketNo: payload.docketNo });
+      if (existing) {
         savedConsignment = await Consignment.findOneAndUpdate(
-          { docketNo: previousDocketNo },
+          { docketNo: payload.docketNo },
           { $set: payload },
           { new: true }
         );
+      } else {
+        savedConsignment = await Consignment.create(payload);
       }
-
-      if (!savedConsignment) {
-        const existing = await Consignment.findOne({ docketNo: payload.docketNo });
-        if (existing) {
-          savedConsignment = await Consignment.findOneAndUpdate(
-            { docketNo: payload.docketNo },
-            { $set: payload },
-            { new: true }
-          );
-        } else {
-          savedConsignment = await Consignment.create(payload);
-        }
-      }
-
-      // Auto-post double-entry General Ledger ONLY when finalized/booked
-      if (payload.status === "BOOKED") {
-        try {
-          await postConsignmentLedger({
-            cnNumber: payload.docketNo,
-            consignorName: payload.consignor.name,
-            totalFreight: freightAmount,
-            gstAmount,
-            grandTotal,
-            branchCode: payload.bookingBranch
-          });
-        } catch (ledgerErr) {
-          console.warn("Ledger auto-post error:", ledgerErr);
-        }
-      }
-
-      return NextResponse.json({
-        success: true,
-        message:
-          payload.status === "DRAFT"
-            ? "CN details saved. Assign a docket number from master to finalize."
-            : payload.status === "DOCKET_ALLOCATED"
-              ? "Docket number linked to CN draft"
-              : "Consignment finalized and booked successfully",
-        data: savedConsignment
-      }, { status: 201 });
-    } catch {
-      // Memory store fallback
-      let saved = null as any;
-      if (data.draftId || data.previousDocketNo) {
-        saved = memoryStore.updateConsignment(data.draftId || data.previousDocketNo!, payload);
-      }
-      if (!saved) {
-        saved = memoryStore.addConsignment(payload);
-      }
-      return NextResponse.json({
-        success: true,
-        message: payload.status === "DRAFT"
-          ? "CN details saved (Memory Store). Assign a docket number to finalize."
-          : "Consignment saved (Memory Store)",
-        data: saved,
-        isMemoryStore: true
-      }, { status: 201 });
     }
+
+    // Auto-post double-entry General Ledger ONLY when finalized/booked
+    if (payload.status === "BOOKED") {
+      try {
+        await postConsignmentLedger({
+          cnNumber: payload.docketNo,
+          consignorName: payload.consignor.name,
+          totalFreight: freightAmount,
+          gstAmount,
+          grandTotal,
+          branchCode: payload.bookingBranch
+        });
+      } catch (ledgerErr) {
+        console.warn("Ledger auto-post error:", ledgerErr);
+      }
+    }
+
+    return NextResponse.json({
+      success: true,
+      message:
+        payload.status === "DRAFT"
+          ? "CN details saved. Assign a docket number from master to finalize."
+          : payload.status === "DOCKET_ALLOCATED"
+            ? "Docket number linked to CN draft"
+            : "Consignment finalized and booked successfully",
+      data: savedConsignment
+    }, { status: 201 });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

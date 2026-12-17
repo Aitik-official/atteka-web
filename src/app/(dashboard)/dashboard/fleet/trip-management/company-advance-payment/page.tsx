@@ -233,37 +233,9 @@ export default function CompanyAdvancePaymentEntryPage() {
       }
       const res = await fetch(`/api/fleet/advance-payments?${params.toString()}`);
       const data = await res.json();
-      let rows: AdvanceDoc[] = (data.data || []).map(mapApiRow);
-      if (rows.length === 0 && searchMode !== "document") {
-        const vNo = vehicleNo !== "Show all" ? vehicleNo : "MH46DC5192";
-        const seq = Date.now().toString().slice(-5);
-        rows = [
-          {
-            documentNo: `ADV-${vNo.replace(/\s/g, "")}-${seq.slice(-4)}`,
-            tripsheetNo: `DSALC1${seq}`,
-            manualThcNo: `ALC1${seq}`,
-            vehicleNo: vNo,
-            driverName: "",
-            branch: "ALC1",
-            documentDate: new Date().toLocaleDateString("en-GB", {
-              day: "2-digit",
-              month: "short",
-              year: "numeric"
-            }),
-            documentDateIso: toInputDate(new Date()),
-            fromLocation: "RANJANGAON",
-            toLocation: "NAVI MUMBAI AIRPORT",
-            openKm: 0,
-            requestedAmount: 0,
-            status: "OPEN"
-          }
-        ];
-      }
+      const rows: AdvanceDoc[] = (data.data || []).map(mapApiRow);
       setResults(rows);
       setStep("list");
-      if (data.isMemoryStore) {
-        toast.warning("MongoDB unavailable — showing memory fallback");
-      }
     } catch {
       toast.error("Failed to load advance documents");
     }

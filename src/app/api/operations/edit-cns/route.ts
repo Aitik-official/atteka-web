@@ -57,58 +57,6 @@ function mapDoc(doc: any): Row {
   };
 }
 
-/** Fabricated pending-CN fallback — not client production data. */
-const DEMO_ROWS: Row[] = [
-  {
-    id: "demo-1",
-    cnNo: "ALC126110101",
-    labelsGenDate: "10 Nov 2026",
-    labelsGenDateRaw: "2026-11-10",
-    origin: "BHIWANDI",
-    destination: "PUNE",
-    totalPackages: 12,
-    volumetric: "N",
-    codDod: "N",
-    dacc: "N",
-    mode: "ROAD",
-    h4: "N",
-    serviceType: "FTL",
-    nonHpConsignor: "N"
-  },
-  {
-    id: "demo-2",
-    cnNo: "ALC126110102",
-    labelsGenDate: "09 Nov 2026",
-    labelsGenDateRaw: "2026-11-09",
-    origin: "MUMBAI",
-    destination: "AHMEDABAD",
-    totalPackages: 8,
-    volumetric: "Y",
-    codDod: "Y",
-    dacc: "N",
-    mode: "ROAD",
-    h4: "Y",
-    serviceType: "FTL",
-    nonHpConsignor: "N"
-  },
-  {
-    id: "demo-3",
-    cnNo: "ALC126110103",
-    labelsGenDate: "08 Nov 2026",
-    labelsGenDateRaw: "2026-11-08",
-    origin: "NASHIK",
-    destination: "NAGPUR",
-    totalPackages: 4,
-    volumetric: "N",
-    codDod: "N",
-    dacc: "Y",
-    mode: "ROAD",
-    h4: "N",
-    serviceType: "PTL",
-    nonHpConsignor: "Y"
-  }
-];
-
 function inRange(iso: string, from: string, to: string) {
   if (!iso) return false;
   if (from && iso < from) return false;
@@ -161,18 +109,6 @@ export async function GET(req: NextRequest) {
       rows = rows.filter((r) => r.cnNo.includes(cnNo));
     } else if (fromDate || toDate) {
       rows = rows.filter((r) => inRange(r.labelsGenDateRaw, fromDate, toDate));
-    }
-
-    if (!rows.length) {
-      const { ensureExceptionalSeedData } = await import("@/lib/exceptionalOpsEngine");
-      await ensureExceptionalSeedData();
-      const seeded = await Consignment.find(query).sort({ bookingDate: -1 }).limit(200);
-      rows = seeded.map(mapDoc);
-      if (mode === "cnno" && cnNo) {
-        rows = rows.filter((r) => r.cnNo.includes(cnNo));
-      } else if (fromDate || toDate) {
-        rows = rows.filter((r) => inRange(r.labelsGenDateRaw, fromDate, toDate));
-      }
     }
 
     return NextResponse.json({ success: true, data: rows, total: rows.length, source: "db" });

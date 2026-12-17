@@ -149,6 +149,9 @@ export const MODULE_SEARCH_CATALOG: ModuleSearchItem[] = [
   },
   { id: "C520", label: "Bank Reconciliation Statment", code: "C520", route: "/dashboard/exceptional/brs", group: "Exceptional" },
   { id: "C588", label: "Company Vechicle Exceptional", code: "C588", route: "/dashboard/exceptional/vehicle", group: "Exceptional" },
+  { id: "C588CPB", label: "Change Payment Branch", code: "C588", route: "/dashboard/exceptional/vehicle/change-payment-branch", group: "Exceptional", keywords: ["payment branch", "advance branch", "vehicle"] },
+  { id: "C588CVA", label: "Cancel Vehicle Advance Payment", code: "C588", route: "/dashboard/exceptional/vehicle/cancel-vehicle-advance", group: "Exceptional", keywords: ["cancel advance", "vehicle advance"] },
+  { id: "C588CTS", label: "Cancel Trip Settlement", code: "C588", route: "/dashboard/exceptional/vehicle/cancel-trip-settlement", group: "Exceptional", keywords: ["cancel settlement", "reopen tripsheet"] },
   {
     id: "C132F",
     label: "Docket Financial Completion",
@@ -157,14 +160,26 @@ export const MODULE_SEARCH_CATALOG: ModuleSearchItem[] = [
     group: "Exceptional",
     keywords: ["fin", "financial", "docket"]
   },
+  { id: "C132PBB", label: "Edit PDC Balance Payable Branch", code: "C132", route: "/dashboard/exceptional/finance/edit-pdc-balance-payable-branch", group: "Exceptional", keywords: ["pdc", "balance branch"] },
+  { id: "C132CPA", label: "Cancel PDC Advance Entry", code: "C132", route: "/dashboard/exceptional/finance/cancel-pdc-advance-entry", group: "Exceptional", keywords: ["cancel pdc", "advance"] },
+  { id: "C132CPM", label: "Cancel Multiple PDC Advance Entry", code: "C132", route: "/dashboard/exceptional/finance/cancel-multiple-pdc-advance-entry", group: "Exceptional", keywords: ["bulk cancel", "pdc advance"] },
+  { id: "C132DBA", label: "Edit Dedicated Bill Amount", code: "C132", route: "/dashboard/exceptional/finance/edit-dedicated-bill-amount", group: "Exceptional", keywords: ["dedicated bill", "bill amount"] },
   {
     id: "C132P",
     label: "Edit PDC Non-Financial to Financial",
     code: "C132",
-    route: "/dashboard/exceptional/finance",
+    route: "/dashboard/exceptional/finance/edit-pdc-non-financial-to-financial",
     group: "Exceptional",
     keywords: ["fin", "financial", "pdc"]
   },
+  { id: "C132BA", label: "Edit Bill Amount", code: "C132", route: "/dashboard/exceptional/finance/edit-bill-amount", group: "Exceptional", keywords: ["bill amount", "override"] },
+  { id: "C132BD", label: "Edit Bill Date", code: "C132", route: "/dashboard/exceptional/finance/edit-bill-date", group: "Exceptional", keywords: ["bill date", "override"] },
+  { id: "C132BB", label: "Edit Bill Collection Branch", code: "C132", route: "/dashboard/exceptional/finance/edit-bill-collection-branch", group: "Exceptional", keywords: ["collection branch", "bill branch"] },
+  { id: "C132MRB", label: "Edit MR Bank Account", code: "C132", route: "/dashboard/exceptional/finance/edit-mr-bank-account", group: "Exceptional", keywords: ["mr bank", "payment mode"] },
+  { id: "C132VD", label: "Edit Voucher Date", code: "C132", route: "/dashboard/exceptional/finance/edit-voucher-date", group: "Exceptional", keywords: ["voucher date", "override"] },
+  { id: "C132VA", label: "Edit Voucher Amount", code: "C132", route: "/dashboard/exceptional/finance/edit-voucher-amount", group: "Exceptional", keywords: ["voucher amount", "override"] },
+  { id: "C132VN", label: "Edit Narration", code: "C132", route: "/dashboard/exceptional/finance/edit-narration", group: "Exceptional", keywords: ["voucher narration"] },
+  { id: "C132VH", label: "Edit Account Head", code: "C132", route: "/dashboard/exceptional/finance/edit-account-head", group: "Exceptional", keywords: ["account head", "voucher"] },
 
   // Reports
   { id: "C084", label: "Operation Report", code: "C084", route: "/dashboard/reports/operations", group: "Reports" },
@@ -196,6 +211,7 @@ export const MODULE_SEARCH_CATALOG: ModuleSearchItem[] = [
   { id: "C086SL", label: "Subsidiary Ledger", code: "C086", route: "/dashboard/reports/accounts/subsidiary-ledger", group: "Reports", keywords: ["subsidiary ledger", "customer vendor", "octroi agent"] },
   { id: "C086CL", label: "Customer Ledger", code: "C086", route: "/dashboard/reports/accounts/customer-ledger", group: "Reports", keywords: ["customer ledger", "document date", "party ledger"] },
   { id: "C086BPL", label: "Branch Profit and Loss Report", code: "C086", route: "/dashboard/reports/accounts/branch-profit-loss", group: "Reports", keywords: ["branch pnl", "profit loss", "income expense"] },
+  { id: "C086TDS", label: "TDS Report", code: "C086", route: "/dashboard/reports/accounts/tds-report", group: "Reports", keywords: ["tds", "tax deducted", "receivable", "payable"] },
   { id: "C840", label: "Purchase Report", code: "C840", route: "/dashboard/reports/purchase", group: "Reports" },
   { id: "C088", label: "ERP Tracking", code: "C088", route: "/dashboard/reports/erp-tracking", group: "Reports" },
   { id: "C486", label: "Final Accounts", code: "C486", route: "/dashboard/reports/final-accounts", group: "Reports", keywords: ["fin", "final"] },
@@ -205,6 +221,8 @@ export const MODULE_SEARCH_CATALOG: ModuleSearchItem[] = [
   { id: "C486NBS", label: "New Balance Sheet", code: "C486", route: "/dashboard/reports/final-accounts/new-balance-sheet", group: "Reports", keywords: ["new balance sheet", "comparative", "equity and liabilities"] },
   { id: "C486NTB", label: "New Trial Balance", code: "C486", route: "/dashboard/reports/final-accounts/new-trial-balance", group: "Reports", keywords: ["new trial balance", "invoice period", "opening closing"] },
   { id: "C576", label: "Company Vechicle Reports", code: "C576", route: "/dashboard/reports/company-vehicles", group: "Reports" },
+  { id: "C576TIE", label: "Trip wise Income Vs. Expense", code: "C576", route: "/dashboard/reports/company-vehicles/trip-income-expense", group: "Reports", keywords: ["trip pnl", "trip income", "trip expense"] },
+  { id: "C576VIE", label: "Vehicle Wise Income Vs. Expense", code: "C576", route: "/dashboard/reports/company-vehicles/vehicle-income-expense", group: "Reports", keywords: ["vehicle pnl", "vehicle income", "vehicle expense"] },
 
   // Profile
   { id: "PROF", label: "Employee Profile Information", code: "PROF", route: "/dashboard/profile", group: "Profile", keywords: ["my profile", "profile"] },

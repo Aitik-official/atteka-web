@@ -69,9 +69,8 @@ export default function AccountsReportsHubPage() {
         />
         <WcvActionCard
           title="TDS Report"
-          description="Needs tax / TDS register — not GST e-invoice"
-          unavailable
-          unavailableReason="No TDS register screen yet (GST credentials not required for this link fix)"
+          description="Customer TDS receivable & vendor TDS payable register"
+          href="/dashboard/reports/accounts/tds-report"
           icon={FileSpreadsheet}
         />
 

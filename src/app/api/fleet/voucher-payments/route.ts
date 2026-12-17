@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { CompanyVoucherPayment } from "@/models/CompanyVoucherPayment";
-import { memoryStore } from "@/lib/memoryStore";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -20,21 +19,8 @@ export async function GET(req: NextRequest) {
     }
     const data = await CompanyVoucherPayment.find(query).sort({ createdAt: -1 });
     return NextResponse.json({ success: true, count: data.length, data, source: "mongodb" });
-  } catch {
-    let list = [...(memoryStore.companyVouchers || [])];
-    if (voucherNo) {
-      list = list.filter(
-        (d) =>
-          String(d.voucherNo || "").toUpperCase().includes(voucherNo) ||
-          String(d.documentNo || "").toUpperCase().includes(voucherNo)
-      );
-    }
-    return NextResponse.json({
-      success: true,
-      count: list.length,
-      data: list,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load voucher payments" }, { status: 500 });
   }
 }
 
@@ -103,30 +89,16 @@ export async function POST(req: NextRequest) {
       preparedBy: String(body.preparedBy || "ANISHA OZARKAR").trim()
     };
 
-    try {
-      await connectToDatabase();
-      const saved = await CompanyVoucherPayment.create(record);
-      return NextResponse.json(
-        { success: true, message: "Voucher payment saved", data: saved, source: "mongodb" },
-        { status: 201 }
-      );
-    } catch (err: any) {
-      if (err?.code === 11000) {
-        return NextResponse.json({ error: `Voucher No ${voucherNo} already exists` }, { status: 409 });
-      }
-      const memory = { ...record, _id: `vp-${Date.now()}`, createdAt: new Date().toISOString() };
-      memoryStore.companyVouchers.unshift(memory);
-      return NextResponse.json(
-        {
-          success: true,
-          message: "Voucher payment saved (Memory Store — Mongo unavailable)",
-          data: memory,
-          isMemoryStore: true
-        },
-        { status: 201 }
-      );
-    }
+    await connectToDatabase();
+    const saved = await CompanyVoucherPayment.create(record);
+    return NextResponse.json(
+      { success: true, message: "Voucher payment saved", data: saved, source: "mongodb" },
+      { status: 201 }
+    );
   } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error?.code === 11000) {
+      return NextResponse.json({ error: "Voucher number already exists" }, { status: 409 });
+    }
+    return NextResponse.json({ error: error.message || "Failed to save voucher payment" }, { status: 500 });
   }
 }

@@ -34,50 +34,6 @@ function mapDoc(doc: any): Row {
   };
 }
 
-/** Fabricated view/print CN rows — not client production data. */
-const DEMO_ROWS: Row[] = [
-  {
-    id: "vpc-1",
-    cnNo: "ALC126110201",
-    origin: "BHIWANDI",
-    destination: "PUNE",
-    totalPackages: 10,
-    mfNo: "MF4501",
-    pdcNo: "PDC7801",
-    bookingDate: "2026-11-10"
-  },
-  {
-    id: "vpc-2",
-    cnNo: "ALC126110202",
-    origin: "MUMBAI",
-    destination: "NAGPUR",
-    totalPackages: 6,
-    mfNo: "MF4502",
-    pdcNo: "PDC7802",
-    bookingDate: "2026-11-09"
-  },
-  {
-    id: "vpc-3",
-    cnNo: "ALC126110203",
-    origin: "SURAT",
-    destination: "AHMEDABAD",
-    totalPackages: 14,
-    mfNo: "MF4503",
-    pdcNo: "PDC7803",
-    bookingDate: "2026-11-08"
-  },
-  {
-    id: "vpc-4",
-    cnNo: "ALC126110204",
-    origin: "NASHIK",
-    destination: "INDORE",
-    totalPackages: 3,
-    mfNo: "MF4504",
-    pdcNo: "PDC7804",
-    bookingDate: "2026-11-07"
-  }
-];
-
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const from = searchParams.get("from") || "";
@@ -97,14 +53,7 @@ export async function GET(req: NextRequest) {
     }
 
     const docs = await Consignment.find(query).sort({ bookingDate: -1 }).limit(300);
-    let rows = docs.map(mapDoc);
-
-    if (!rows.length) {
-      const { ensureExceptionalSeedData } = await import("@/lib/exceptionalOpsEngine");
-      await ensureExceptionalSeedData();
-      const seeded = await Consignment.find(query).sort({ bookingDate: -1 }).limit(300);
-      rows = seeded.map(mapDoc);
-    }
+    const rows = docs.map(mapDoc);
 
     return NextResponse.json({ success: true, data: rows, total: rows.length, source: "db" });
   } catch (error: any) {

@@ -72,8 +72,8 @@ export class CloudinaryStorageService implements IStorageService {
     this.cloudName = process.env.CLOUDINARY_CLOUD_NAME || "";
     this.apiKey = process.env.CLOUDINARY_API_KEY || "";
     this.apiSecret = process.env.CLOUDINARY_API_SECRET || "";
-    // Clean folder: remove spaces to prevent broken Cloudinary URLs
-    this.folder = (process.env.CLOUDINARY_FOLDER || "barcode-inventory").trim().replace(/\s+/g, "-");
+    // Optional Cloudinary folder; leave unset to upload directly to root
+    this.folder = (process.env.CLOUDINARY_FOLDER || "").trim().replace(/\s+/g, "-");
     this.localFallback = new LocalStorageService();
   }
 
@@ -98,7 +98,9 @@ export class CloudinaryStorageService implements IStorageService {
       // Uploading as 'raw' guarantees clean delivery with status 200 and Content-Type: application/pdf.
       const resourceType = isPdf ? "raw" : "auto";
 
-      const toSign = `folder=${this.folder}&timestamp=${timestamp}${this.apiSecret}`;
+      const toSign = this.folder
+        ? `folder=${this.folder}&timestamp=${timestamp}${this.apiSecret}`
+        : `timestamp=${timestamp}${this.apiSecret}`;
       const signature = crypto.createHash("sha1").update(toSign).digest("hex");
 
       const base64Prefix = isPdf ? "data:application/pdf;base64," : `data:${mimeType};base64,`;
@@ -109,7 +111,9 @@ export class CloudinaryStorageService implements IStorageService {
       formData.append("api_key", this.apiKey);
       formData.append("timestamp", timestamp.toString());
       formData.append("signature", signature);
-      formData.append("folder", this.folder);
+      if (this.folder) {
+        formData.append("folder", this.folder);
+      }
 
       const endpoint = `https://api.cloudinary.com/v1_1/${this.cloudName}/${resourceType}/upload`;
       const res = await fetch(endpoint, {

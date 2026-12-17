@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { MoneyReceipt } from "@/models/MoneyReceipt";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -174,14 +173,8 @@ export async function GET(req: NextRequest) {
     }
 
     const mrs = await MoneyReceipt.find(query).sort({ mrDate: -1, createdAt: -1 }).lean();
-    const byNo = new Map<string, any>();
-    for (const m of mrs as any[]) byNo.set(String(m.mrNumber || "").toUpperCase(), m);
-    for (const m of (memoryStore as any).moneyReceipts || []) {
-      const key = String(m.mrNumber || "").toUpperCase();
-      if (key && !byNo.has(key)) byNo.set(key, m);
-    }
 
-    const rows = Array.from(byNo.values())
+    const rows = (mrs as any[])
       .map(mapRow)
       .filter((r) => matchesFilters(r, from, to, collectionBranch, billingParty));
 
@@ -220,41 +213,7 @@ export async function GET(req: NextRequest) {
       groupBy,
       source: "mongodb"
     });
-  } catch {
-    const rows = ((memoryStore as any).moneyReceipts || [])
-      .map(mapRow)
-      .filter((r: any) => matchesFilters(r, from, to, collectionBranch, billingParty));
-
-    const groups = new Map<string, any[]>();
-    for (const r of rows) {
-      let key = "ALL";
-      if (/branch/i.test(groupBy)) key = r.mrBranch;
-      else if (/party/i.test(groupBy)) key = r.partyName;
-      else if (/date/i.test(groupBy)) key = r.mrDateLabel || "Unknown";
-      const list = groups.get(key) || [];
-      list.push(r);
-      groups.set(key, list);
-    }
-
-    const sections: any[] = [];
-    const grand = emptyTotals();
-    for (const key of Array.from(groups.keys()).sort()) {
-      const list = groups.get(key) || [];
-      const branchTotal = emptyTotals();
-      for (const r of list) {
-        addTotals(branchTotal, r);
-        addTotals(grand, r);
-      }
-      sections.push({ groupKey: key, rows: list, branchTotal: roundTotals(branchTotal) });
-    }
-
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      sections,
-      grandTotal: roundTotals(grand),
-      groupBy,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load MR collection report" }, { status: 500 });
   }
 }

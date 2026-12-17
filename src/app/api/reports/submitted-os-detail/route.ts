@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { CustomerBill } from "@/models/CustomerBill";
 import { MoneyReceipt } from "@/models/MoneyReceipt";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -230,16 +229,8 @@ export async function GET(req: NextRequest) {
       MoneyReceipt.find().lean().catch(() => [])
     ]);
 
-    const byNo = new Map<string, any>();
-    for (const b of bills as any[]) byNo.set(String(b.billNumber || "").toUpperCase(), b);
-    for (const m of memoryStore.bills || []) {
-      const key = String(m.billNumber || "").toUpperCase();
-      if (key && !byNo.has(key)) byNo.set(key, m);
-    }
-
-    const allMrs = [...(mrs as any[]), ...((memoryStore as any).moneyReceipts || [])];
     const mrByBill = new Map<string, any[]>();
-    for (const mr of allMrs) {
+    for (const mr of mrs as any[]) {
       for (const a of mr.allocatedBills || []) {
         const bn = String(a.billNumber || "").toUpperCase();
         if (!bn) continue;
@@ -249,7 +240,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const rows = Array.from(byNo.values())
+    const rows = (bills as any[])
       .map((b) => {
         const billNo = String(b.billNumber || "").toUpperCase();
         return { row: mapRow(b, mrByBill.get(billNo) || [], asOn), bill: b };
@@ -266,35 +257,7 @@ export async function GET(req: NextRequest) {
       asOn: asOn.toISOString(),
       source: "mongodb"
     });
-  } catch {
-    const allMrs = (memoryStore as any).moneyReceipts || [];
-    const mrByBill = new Map<string, any[]>();
-    for (const mr of allMrs) {
-      for (const a of mr.allocatedBills || []) {
-        const bn = String(a.billNumber || "").toUpperCase();
-        if (!bn) continue;
-        const list = mrByBill.get(bn) || [];
-        list.push(mr);
-        mrByBill.set(bn, list);
-      }
-    }
-
-    const rows = (memoryStore.bills || [])
-      .map((b: any) => {
-        const billNo = String(b.billNumber || "").toUpperCase();
-        return { row: mapRow(b, mrByBill.get(billNo) || [], asOn), bill: b };
-      })
-      .filter(({ row, bill }: any) =>
-        matchesFilters(row, bill, from, to, vertical, billingBranch, collectionBranch, billingParty, billType)
-      )
-      .map(({ row }: any) => row);
-
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      data: rows,
-      asOn: asOn.toISOString(),
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load outstanding detail report" }, { status: 500 });
   }
 }

@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { TripSheet } from "@/models/TripSheet";
 import { Consignment } from "@/models/Consignment";
-import { memoryStore } from "@/lib/memoryStore";
 import { RBAC, requireApiSession } from "@/lib/rbac";
 
 function buildCnPatch(payload: any, docketLine?: any) {
@@ -29,67 +28,6 @@ function buildCnPatch(payload: any, docketLine?: any) {
   };
 }
 
-function applyMemoryUpdates(payload: any, dockets: any[], docketNos: string[]) {
-  if (!Array.isArray(memoryStore.tripSheets)) {
-    (memoryStore as any).tripSheets = [];
-  }
-  memoryStore.tripSheets.unshift({
-    ...payload,
-    _id: `ts-${Date.now()}`,
-    createdAt: new Date().toISOString()
-  });
-
-  for (const dn of docketNos) {
-    const line = dockets.find((d) => String(d.docketNo || "").toUpperCase() === dn);
-    const patch = buildCnPatch(payload, line);
-    const existing = memoryStore.getConsignments().find((c) => c.docketNo?.toUpperCase() === dn);
-    const updated = memoryStore.updateConsignment(dn, {
-      ...patch,
-      consignor: { ...(existing?.consignor || {}), ...patch.consignor },
-      consignee: { ...(existing?.consignee || {}), ...patch.consignee }
-    });
-    // If CN only exists in Mongo (not memory), still seed a memory row so bill gen merge sees it
-    if (!updated) {
-      memoryStore.addConsignment({
-        docketNo: dn,
-        bookingDate: line?.refDate || new Date().toISOString().slice(0, 10),
-        bookingType: "NORMAL",
-        bookingBranch: "ALC1",
-        billingParty: patch.billingParty,
-        paymentBasis: "TBB",
-        serviceType: "FTL",
-        fromLocation: patch.fromLocation || "",
-        toLocation: patch.toLocation || "",
-        vehicleNo: patch.vehicleNo,
-        driverPhone: patch.driverPhone,
-        consignor: { name: patch.consignor.name },
-        consignee: { name: patch.consignee.name, address: patch.consignee.address || "" },
-        packageDetails: {
-          packageType: "BOX",
-          productDescription: "TRIP SHEET LOAD",
-          packagesCount: Number(line?.pkgsTotal) || 1,
-          actualWeight: Number(line?.weightTotal) || 0,
-          chargedWeight: Number(line?.weightLoad) || Number(line?.weightTotal) || 0
-        },
-        financials: {
-          freightAmount: Number(payload.freight) || 0,
-          loadingCharge: 0,
-          subTotal: Number(payload.freight) || 0,
-          gstRate: 5,
-          gstAmount: 0,
-          grandTotal: Number(payload.freight) || 0
-        },
-        ewayBillNo: line?.ewayBillNo || "",
-        status: patch.status,
-        tripSheetNo: patch.tripSheetNo,
-        podUrl: "",
-        podFileName: "",
-        podUploadedAt: ""
-      });
-    }
-  }
-}
-
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const tripSheetNo = (searchParams.get("tripSheetNo") || searchParams.get("tripsheetNo") || "")
@@ -110,25 +48,8 @@ export async function GET(req: NextRequest) {
     if (vehicleNo) q.vehicleNo = vehicleNo;
     const list = await TripSheet.find(q).sort({ createdAt: -1 }).limit(tripSheetNo ? 20 : 100);
     return NextResponse.json({ success: true, count: list.length, data: list });
-  } catch {
-    let list = Array.isArray(memoryStore.tripSheets) ? memoryStore.tripSheets : [];
-    if (tripSheetNo) {
-      list = list.filter(
-        (t: any) =>
-          String(t.tripSheetNo || "").toUpperCase() === tripSheetNo ||
-          String(t.manualTripSheetNo || "").toUpperCase() === tripSheetNo ||
-          String(t.manualPdcNo || "").toUpperCase() === tripSheetNo
-      );
-    }
-    if (vehicleNo) {
-      list = list.filter((t: any) => String(t.vehicleNo || "").toUpperCase() === vehicleNo);
-    }
-    return NextResponse.json({
-      success: true,
-      count: list.length,
-      data: list,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load trip sheets" }, { status: 500 });
   }
 }
 
@@ -199,50 +120,38 @@ export async function POST(req: NextRequest) {
       status: "PREPARED" as const
     };
 
-    let created: any = null;
-    let mongoOk = false;
+    await connectToDatabase();
+    const created = await TripSheet.create(payload);
 
-    try {
-      await connectToDatabase();
-      created = await TripSheet.create(payload);
-
-      for (const line of payload.dockets) {
-        const patch = buildCnPatch(payload, line);
-        await Consignment.findOneAndUpdate(
-          { docketNo: line.docketNo },
-          {
-            $set: {
-              status: patch.status,
-              tripSheetNo: patch.tripSheetNo,
-              vehicleNo: patch.vehicleNo,
-              driverPhone: patch.driverPhone,
-              billingParty: patch.billingParty,
-              fromLocation: patch.fromLocation,
-              toLocation: patch.toLocation,
-              "consignor.name": patch.consignor.name,
-              "consignee.name": patch.consignee.name,
-              ...(patch.consignee.address ? { "consignee.address": patch.consignee.address } : {}),
-              // Force a fresh POD for this trip before bill generation
-              podUrl: "",
-              podFileName: "",
-              podUploadedAt: ""
-            }
+    for (const line of payload.dockets) {
+      const patch = buildCnPatch(payload, line);
+      await Consignment.findOneAndUpdate(
+        { docketNo: line.docketNo },
+        {
+          $set: {
+            status: patch.status,
+            tripSheetNo: patch.tripSheetNo,
+            vehicleNo: patch.vehicleNo,
+            driverPhone: patch.driverPhone,
+            billingParty: patch.billingParty,
+            fromLocation: patch.fromLocation,
+            toLocation: patch.toLocation,
+            "consignor.name": patch.consignor.name,
+            "consignee.name": patch.consignee.name,
+            ...(patch.consignee.address ? { "consignee.address": patch.consignee.address } : {}),
+            // Force a fresh POD for this trip before bill generation
+            podUrl: "",
+            podFileName: "",
+            podUploadedAt: ""
           }
-        );
-      }
-      mongoOk = true;
-    } catch {
-      mongoOk = false;
+        }
+      );
     }
-
-    // Always sync memory store so bill gen sees tripSheetNo even if CN lives only in memory
-    applyMemoryUpdates(payload, payload.dockets, docketNos);
 
     return NextResponse.json({
       success: true,
       message: `Loading Slip ${tripSheetNo} prepared with ${docketNos.length} docket(s)`,
-      data: created || memoryStore.tripSheets[0],
-      isMemoryStore: !mongoOk
+      data: created
     });
   } catch (error: any) {
     return NextResponse.json({ error: error.message || "Failed to prepare trip sheet" }, { status: 500 });

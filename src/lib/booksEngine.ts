@@ -1,6 +1,5 @@
 import { LedgerEntry } from "@/models/LedgerEntry";
 import { connectToDatabase } from "@/lib/mongodb";
-import { memoryStore } from "@/lib/memoryStore";
 
 export const COA = {
   CASH: { code: "CASH", name: "Cash on Hand", group: "Current Assets" },
@@ -65,22 +64,9 @@ type LedgerLine = {
 
 async function persistLines(lines: LedgerLine[]) {
   if (!lines.length) return true;
-  try {
-    await connectToDatabase();
-    await LedgerEntry.insertMany(lines, { ordered: false });
-    return true;
-  } catch (err) {
-    console.warn("Ledger Mongo write failed — using memory store", err);
-    for (const line of lines) {
-      memoryStore.ledgerEntries.push({
-        ...line,
-        _id: `led-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        entryDate: line.entryDate.toISOString(),
-        financialYear: line.financialYear || "2026-2027"
-      });
-    }
-    return true;
-  }
+  await connectToDatabase();
+  await LedgerEntry.insertMany(lines, { ordered: false });
+  return true;
 }
 
 /** Revenue recognition on Customer Bill (primary spine post). */
@@ -302,13 +288,110 @@ export type TrialBalanceAccount = {
 
 function groupLabel(accountGroup: string) {
   const g = (accountGroup || "").toLowerCase();
-  if (g.includes("liabilit")) return "LIABILITIES";
-  if (g.includes("expense") || g.includes("expense")) return "EXPENSE";
-  if (g.includes("revenue") || g.includes("income")) return "INCOME";
+  if (g.includes("liabilit") || g.includes("capital") || g.includes("equity") || g.includes("reserve") || g.includes("payable") || g.includes("loan")) return "LIABILITIES";
+  if (g.includes("expense") || g.includes("cost")) return "EXPENSE";
+  if (g.includes("revenue") || g.includes("income") || g.includes("sales")) return "INCOME";
   return "ASSETS";
 }
 
-/** Aggregate LedgerEntry (+ memory) into trial-balance account rows. */
+export type FinalAccountItem = {
+  group: "INCOME" | "EXPENSE" | "ASSETS" | "LIABILITIES";
+  category: string;
+  code: string;
+  name: string;
+  amount: number;
+};
+
+/**
+ * Aggregate real LedgerEntry rows from MongoDB into categorized Final Accounts balances
+ * (Income, Expense, Assets, Liabilities, and Net Profit/Loss) with no hardcoded demo figures.
+ */
+export async function buildFinalAccountsFromLedger(opts?: {
+  from?: string | null;
+  to?: string | null;
+  branch?: string;
+}): Promise<{
+  income: FinalAccountItem[];
+  expense: FinalAccountItem[];
+  assets: FinalAccountItem[];
+  liabilities: FinalAccountItem[];
+  totalIncome: number;
+  totalExpense: number;
+  netProfit: number;
+  source: "db" | "empty";
+}> {
+  const rows = await loadLedgerRows({
+    from: opts?.from,
+    to: opts?.to,
+    branch: opts?.branch
+  });
+
+  if (!rows.length) {
+    return {
+      income: [],
+      expense: [],
+      assets: [],
+      liabilities: [],
+      totalIncome: 0,
+      totalExpense: 0,
+      netProfit: 0,
+      source: "empty"
+    };
+  }
+
+  const coaByCode = new Map(Object.values(COA).map((c) => [c.code, c]));
+  const map = new Map<string, FinalAccountItem>();
+
+  for (const e of rows) {
+    const code = String(e.accountCode || "MISC").trim().toUpperCase();
+    const canonical = coaByCode.get(code);
+    const categoryRaw = String(canonical?.group || e.accountGroup || "Current Assets").trim();
+    const group = groupLabel(categoryRaw) as FinalAccountItem["group"];
+    const name = String(canonical?.name || e.accountName || code).trim();
+    const key = `${group}||${code}||${name.toUpperCase()}`;
+
+    const debit = Number(e.debit) || 0;
+    const credit = Number(e.credit) || 0;
+    // Normal balances: ASSETS & EXPENSE are debit-positive; INCOME & LIABILITIES are credit-positive
+    const delta = group === "ASSETS" || group === "EXPENSE" ? debit - credit : credit - debit;
+
+    const existing = map.get(key) || {
+      group,
+      category: categoryRaw.toUpperCase(),
+      code,
+      name: name.toUpperCase(),
+      amount: 0
+    };
+    existing.amount += delta;
+    map.set(key, existing);
+  }
+
+  const all = Array.from(map.values())
+    .map((item) => ({ ...item, amount: Number(item.amount.toFixed(2)) }))
+    .filter((item) => Math.abs(item.amount) > 0.005);
+
+  const income = all.filter((i) => i.group === "INCOME");
+  const expense = all.filter((i) => i.group === "EXPENSE");
+  const assets = all.filter((i) => i.group === "ASSETS");
+  const liabilities = all.filter((i) => i.group === "LIABILITIES");
+
+  const totalIncome = Number(income.reduce((s, i) => s + i.amount, 0).toFixed(2));
+  const totalExpense = Number(expense.reduce((s, i) => s + i.amount, 0).toFixed(2));
+  const netProfit = Number((totalIncome - totalExpense).toFixed(2));
+
+  return {
+    income,
+    expense,
+    assets,
+    liabilities,
+    totalIncome,
+    totalExpense,
+    netProfit,
+    source: "db"
+  };
+}
+
+/** Aggregate LedgerEntry into trial-balance account rows. */
 export async function buildTrialBalanceFromLedger(opts?: {
   from?: string | null;
   to?: string | null;
@@ -319,30 +402,16 @@ export async function buildTrialBalanceFromLedger(opts?: {
   const to = opts?.to ? new Date(opts.to) : null;
   if (to) to.setHours(23, 59, 59, 999);
 
-  let rows: any[] = [];
-  try {
-    await connectToDatabase();
-    const q: any = {};
-    if (branch) q.branchCode = branch;
-    if (from || to) {
-      q.entryDate = {};
-      if (from) q.entryDate.$gte = from;
-      if (to) q.entryDate.$lte = to;
-    }
-    rows = await LedgerEntry.find(q).lean();
-  } catch {
-    rows = [];
+  await connectToDatabase();
+  const q: any = {};
+  if (branch) q.branchCode = branch;
+  if (from || to) {
+    q.entryDate = {};
+    if (from) q.entryDate.$gte = from;
+    if (to) q.entryDate.$lte = to;
   }
+  const all: any[] = await LedgerEntry.find(q).lean();
 
-  const mem = memoryStore.ledgerEntries.filter((e) => {
-    if (branch && String(e.branchCode || "").toUpperCase() !== branch) return false;
-    const d = new Date(e.entryDate || Date.now());
-    if (from && d < from) return false;
-    if (to && d > to) return false;
-    return true;
-  });
-
-  const all = [...rows, ...mem];
   if (!all.length) {
     return { accounts: [], source: "empty", count: 0 };
   }
@@ -398,46 +467,22 @@ async function loadLedgerRows(opts?: {
   const to = opts?.to ? new Date(opts.to) : null;
   if (to) to.setHours(23, 59, 59, 999);
 
-  let rows: any[] = [];
-  try {
-    await connectToDatabase();
-    const q: any = {};
-    if (branch) q.branchCode = branch;
-    if (opts?.accountCode) q.accountCode = opts.accountCode;
-    if (opts?.accountCodes?.length) q.accountCode = { $in: opts.accountCodes };
-    if (opts?.nameContains) {
-      q.accountName = { $regex: opts.nameContains, $options: "i" };
-    }
-    if (opts?.beforeFromOnly && from) {
-      q.entryDate = { $lt: from };
-    } else if (from || to) {
-      q.entryDate = {};
-      if (from) q.entryDate.$gte = from;
-      if (to) q.entryDate.$lte = to;
-    }
-    rows = await LedgerEntry.find(q).sort({ entryDate: 1 }).lean();
-  } catch {
-    rows = [];
+  await connectToDatabase();
+  const q: any = {};
+  if (branch) q.branchCode = branch;
+  if (opts?.accountCode) q.accountCode = opts.accountCode;
+  if (opts?.accountCodes?.length) q.accountCode = { $in: opts.accountCodes };
+  if (opts?.nameContains) {
+    q.accountName = { $regex: opts.nameContains, $options: "i" };
   }
-
-  const mem = memoryStore.ledgerEntries.filter((e) => {
-    if (branch && String(e.branchCode || "").toUpperCase() !== branch) return false;
-    if (opts?.accountCode && String(e.accountCode) !== opts.accountCode) return false;
-    if (opts?.accountCodes?.length && !opts.accountCodes.includes(String(e.accountCode))) return false;
-    if (opts?.nameContains) {
-      const n = String(e.accountName || "").toLowerCase();
-      if (!n.includes(opts.nameContains.toLowerCase())) return false;
-    }
-    const d = new Date(e.entryDate || Date.now());
-    if (opts?.beforeFromOnly && from) return d < from;
-    if (from && d < from) return false;
-    if (to && d > to) return false;
-    return true;
-  });
-
-  return [...rows, ...mem].sort(
-    (a, b) => new Date(a.entryDate).getTime() - new Date(b.entryDate).getTime()
-  );
+  if (opts?.beforeFromOnly && from) {
+    q.entryDate = { $lt: from };
+  } else if (from || to) {
+    q.entryDate = {};
+    if (from) q.entryDate.$gte = from;
+    if (to) q.entryDate.$lte = to;
+  }
+  return LedgerEntry.find(q).sort({ entryDate: 1 }).lean();
 }
 
 export async function listLedgerAccounts() {

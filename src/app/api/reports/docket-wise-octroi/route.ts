@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { Consignment } from "@/models/Consignment";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -134,16 +133,8 @@ export async function GET(req: NextRequest) {
     const consignments = await Consignment.find({ status: { $nin: ["CANCELLED", "DRAFT"] } })
       .sort({ updatedAt: -1, bookingDate: -1 })
       .lean();
-    const byDocket = new Map<string, any>();
-    for (const c of consignments as any[]) {
-      byDocket.set(String(c.docketNo || "").toUpperCase(), c);
-    }
-    for (const m of memoryStore.getConsignments()) {
-      const key = String(m.docketNo || "").toUpperCase();
-      if (key && !byDocket.has(key)) byDocket.set(key, m);
-    }
 
-    const rows = Array.from(byDocket.values())
+    const rows = (consignments as any[])
       .map(mapRow)
       .filter((r) => matchesFilters(r, from, to, octroiBranch, party, octroiAgent));
 
@@ -162,26 +153,7 @@ export async function GET(req: NextRequest) {
       totals,
       source: "mongodb"
     });
-  } catch {
-    const rows = memoryStore
-      .getConsignments()
-      .map(mapRow)
-      .filter((r: any) => matchesFilters(r, from, to, octroiBranch, party, octroiAgent));
-
-    const totals = {
-      octroiAmount: Number(rows.reduce((s: number, r: any) => s + r.octroiAmount, 0).toFixed(2)),
-      formCharges: Number(rows.reduce((s: number, r: any) => s + r.formCharges, 0).toFixed(2)),
-      otherCharges: Number(rows.reduce((s: number, r: any) => s + r.otherCharges, 0).toFixed(2)),
-      totalOctroi: Number(rows.reduce((s: number, r: any) => s + r.totalOctroi, 0).toFixed(2)),
-      invoiceValue: Number(rows.reduce((s: number, r: any) => s + r.invoiceValue, 0).toFixed(2))
-    };
-
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      data: rows,
-      totals,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load octroi report" }, { status: 500 });
   }
 }

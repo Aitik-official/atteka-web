@@ -1,14 +1,16 @@
 /**
  * Customer bill print formats used by Ateka Logistics ERP:
- * 1. Ateka Bill Format              — classic freight bill (Logistics / ALC)
- * 2. Ateka Road Carrier Bill Format — Road Carrier freight bill (ARC)
- * 3. E-Invoice Bill Format          — tax invoice with QR / Ack / POD
- * 4. Standard Bill Format           — simpler A4 freight bill
- * 5. Thermal Format                 — compact 80mm counter slip
+ * 1. Ateka Bill Format                    — classic freight bill (Logistics / ALC)
+ * 2. Ateka Logistics Customer Bill Format — tax invoice with inline totals, statutory grid, signature & POD
+ * 3. Ateka Road Carrier Bill Format       — Road Carrier freight bill (ARC)
+ * 4. E-Invoice Bill Formate               — tax invoice with QR / Ack / POD
+ * 5. Standard Bill Format                 — simpler A4 freight bill
+ * 6. Thermal Format                       — compact 80mm counter slip
  */
 
 export const BILL_FORMATS = [
   "Ateka Bill Format",
+  "Ateka Logistics Customer Bill Format",
   "Ateka Road Carrier Bill Format",
   "E-Invoice Bill Formate",
   "Standard Bill Format",
@@ -76,6 +78,10 @@ function esc(val: any): string {
 
 function inr(val: number): string {
   return Number(val || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function dec2(val: number): string {
+  return Number(val || 0).toFixed(2);
 }
 
 function formatDate(value?: string | Date) {
@@ -244,8 +250,13 @@ async function enrichBillForPrint(bill: any) {
 
   const hasRichLines =
     Array.isArray(bill.lineItems) &&
-    bill.lineItems.some(
-      (l: any) => l.vehicleNo || l.from || l.to || l.totalWt || l.particulars || l.particular
+    bill.lineItems.length > 0 &&
+    bill.lineItems.every(
+      (l: any) =>
+        (l.vehicleNo || l.from || l.to) &&
+        l.consignorName &&
+        l.consigneeName &&
+        (l.invoiceNo || l.ewayBillNo || l.poNo || l.shipmentNo || l.ftlType)
     );
 
   if ((!next.partyAddress || !next.customerGstin) && typeof fetch !== "undefined") {
@@ -290,13 +301,23 @@ async function enrichBillForPrint(bill: any) {
       const from = existing?.from || cn?.fromLocation || "";
       const to = existing?.to || cn?.toLocation || "";
       return {
+        ...existing,
         docketNo,
         bookingDate: existing?.bookingDate || cn?.bookingDate || bill.billDate,
+        consignorName: existing?.consignorName || cn?.consignor?.name || "",
+        consigneeName: existing?.consigneeName || cn?.consignee?.name || "",
         from,
         to,
+        invoiceNo: existing?.invoiceNo || cn?.invoiceDetails?.invoiceBeNo || docketNo,
+        ewayBillNo: existing?.ewayBillNo || cn?.ewayBillNo || "-",
+        poNo: existing?.poNo || cn?.documentationDetails?.poNo || "-",
+        shipmentNo: existing?.shipmentNo || cn?.documentationDetails?.shipment || "-",
+        ftlType: existing?.ftlType || cn?.serviceFtl || cn?.serviceType || "",
         vehicleNo: existing?.vehicleNo || cn?.vehicleNo || "",
         freight: Number(existing?.freight ?? perLine),
         totalPkgs: existing?.totalPkgs ?? cn?.packageDetails?.packagesCount ?? 1,
+        actualWt: existing?.actualWt ?? cn?.packageDetails?.actualWeight ?? existing?.totalWt ?? 0,
+        chargedWt: existing?.chargedWt ?? cn?.packageDetails?.chargedWeight ?? existing?.totalWt ?? 0,
         totalWt:
           existing?.totalWt ??
           cn?.packageDetails?.chargedWeight ??
@@ -306,6 +327,7 @@ async function enrichBillForPrint(bill: any) {
         particulars:
           existing?.particulars ||
           existing?.particular ||
+          cn?.packageDetails?.productDescription ||
           (from && to ? `${from} To ${to}` : "AS PER INVOICE"),
         customCharges: existing?.customCharges || {}
       };
@@ -751,6 +773,284 @@ function printEInvoiceFormat(bill: any) {
   openPrintWindow(b.billNumber, html);
 }
 
+/** 2b) Ateka Logistics Customer Bill Format — exact tax invoice layout matching 2026-BLALC12600588 BILL.pdf */
+function printAtekaCustomerBillFormat(bill: any) {
+  const b = normalizeBill(bill);
+  const useIgst = b.igst > 0 && b.cgst === 0 && b.sgst === 0;
+  const halfRate = Math.round((b.gstPercent / 2) * 100) / 100;
+  const partyState = stateLabelFromGstin(b.customerGstin);
+  const logoUrl = absoluteAsset("/images/atteka_logo-removebg-preview.png");
+  const billingBranchLabel =
+    b.billingBranch && !/^(ALC|ARC)\d*$/i.test(String(b.billingBranch).trim())
+      ? b.billingBranch
+      : ATEKA_BILL_COMPANY.name;
+  const qrData = b.irn || `Bill:${b.billNumber}|GSTIN:${ATEKA_BILL_COMPANY.gstin}|Date:${b.billDate}|Amt:${dec2(b.total)}`;
+
+  const lineRows = b.lines
+    .map((row: any) => {
+      const ftl =
+        row.ftlType ||
+        row.vehicleType ||
+        (row.rateType && String(row.rateType).toUpperCase() !== "FIXED" ? row.rateType : "") ||
+        "";
+      const actualWt = row.actualWt ?? row.totalWt ?? 0;
+      const chargedWt = row.chargedWt ?? row.totalWt ?? actualWt;
+      return `<tr class="data-row">
+        <td>
+          <div class="plain-cell">
+            <div class="bold">${esc(row.docketNo || "")}</div>
+            <div>${esc(formatDate(row.bookingDate) || row.bookingDate || "")}</div>
+          </div>
+        </td>
+        <td>
+          <div class="sub-top">${esc(row.consignorName || b.customerName || "")}</div>
+          <div class="sub-bot">${esc(row.consigneeName || b.customerName || "")}</div>
+        </td>
+        <td>
+          <div class="plain-cell">
+            <div>${esc(row.from || "")}</div>
+            <div>${esc(row.to || "")}</div>
+          </div>
+        </td>
+        <td>
+          <div class="sub-top">${esc(row.invoiceNo || row.docketNo || "-")}</div>
+          <div class="sub-bot">${esc(row.ewayBillNo || "-")}</div>
+        </td>
+        <td>
+          <div class="sub-top">${esc(row.poNo || "-")}</div>
+          <div class="sub-bot">${esc(row.shipmentNo || "-")}</div>
+        </td>
+        <td>
+          <div class="plain-cell">
+            <div>${esc(ftl)}</div>
+            <div>${esc(row.vehicleNo || "")}</div>
+          </div>
+        </td>
+        <td>
+          <div class="plain-cell">
+            <div>${esc(row.particulars || particularForRow(row, bill) || "AS PER INVOICE")}</div>
+            <div>${esc(row.totalPkgs ?? 1)}</div>
+          </div>
+        </td>
+        <td class="num">
+          <div class="plain-cell">
+            <div>${esc(actualWt)}</div>
+            <div>${esc(chargedWt)}</div>
+          </div>
+        </td>
+        <td class="num"><div class="plain-cell">${dec2(Number(row.freight || 0))}</div></td>
+      </tr>`;
+    })
+    .join("");
+
+  const extraSummaryRows = b.extraCharges
+    .map(
+      (x: { label: string; amount: number }) =>
+        `<tr class="sum-inline">
+          <td colspan="7" class="sum-blank"></td>
+          <td class="sum-lbl">${esc(x.label)}</td>
+          <td class="num sum-val">${dec2(x.amount)}</td>
+        </tr>`
+    )
+    .join("");
+
+  const taxSummaryRows = useIgst
+    ? `<tr class="sum-inline">
+        <td colspan="7" class="sum-blank"></td>
+        <td class="sum-lbl">IGST [${b.gstPercent}%]</td>
+        <td class="num sum-val">${dec2(b.igst || b.tax)}</td>
+      </tr>`
+    : `<tr class="sum-inline">
+        <td colspan="7" class="sum-blank"></td>
+        <td class="sum-lbl">CGST [${halfRate}%]</td>
+        <td class="num sum-val">${dec2(b.cgst)}</td>
+      </tr>
+      <tr class="sum-inline">
+        <td colspan="7" class="sum-blank"></td>
+        <td class="sum-lbl">SGST [${halfRate}%]</td>
+        <td class="num sum-val">${dec2(b.sgst)}</td>
+      </tr>`;
+
+  const podHtml =
+    b.podAttachments.length > 0
+      ? b.podAttachments
+          .map((p: any) => {
+            const url = String(p.podUrl || "");
+            const isImg = /\.(png|jpe?g|gif|webp)(\?|$)/i.test(url) || url.startsWith("data:image");
+            if (isImg) {
+              return `<div class="pod-item"><img src="${esc(url)}" alt="${esc(p.docketNo || "POD")}" /><div class="pod-cap">${esc(p.docketNo || "")}${p.podFileName ? " — " + esc(p.podFileName) : ""}</div></div>`;
+            }
+            return `<div class="pod-item"><a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(p.docketNo || "POD")}${p.podFileName ? " — " + esc(p.podFileName) : ""}</a></div>`;
+          })
+          .join("")
+      : "";
+
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${esc(b.billNumber)} — Ateka Logistics Customer Bill</title>
+  <style>
+    @page { size: A4; margin: 8mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #000; background: #e8eef5; font-size: 11px; line-height: 1.35; }
+    .toolbar { position: sticky; top: 0; z-index: 20; display: flex; justify-content: space-between; align-items: center; background: #0f172a; color: #fff; padding: 8px 14px; }
+    .toolbar button { border: 0; border-radius: 6px; padding: 7px 14px; font-weight: 700; cursor: pointer; background: #2563eb; color: #fff; }
+    .toolbar .close { background: #475569; margin-left: 8px; }
+    .sheet { width: 210mm; min-height: 297mm; margin: 12px auto; background: #fff; padding: 8mm 8mm 10mm; box-shadow: 0 8px 24px rgba(0,0,0,.15); }
+    .top-bar { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 6px; }
+    .logo-wrap img { max-width: 72px; max-height: 62px; object-fit: contain; display: block; }
+    .qr-wrap { display: flex; align-items: flex-end; justify-content: flex-end; }
+    .qr-wrap img { display: block; }
+    .invoice-frame { border: 1px solid #000; }
+    .sec { padding: 6px 8px; border-bottom: 1px solid #000; font-size: 11px; line-height: 1.45; }
+    .co-name { font-size: 15px; font-weight: 700; margin-bottom: 2px; }
+    .bold { font-weight: 700; }
+    .meta-strip { display: grid; grid-template-columns: 1.15fr 1.15fr 0.85fr 0.85fr; gap: 8px; padding: 5px 8px; border-bottom: 1px solid #000; font-size: 11px; }
+    table.grid { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 9.5px; }
+    table.grid th, table.grid td { border: 1px solid #000; vertical-align: middle; word-wrap: break-word; }
+    table.grid th:first-child, table.grid td:first-child { border-left: 0; }
+    table.grid th:last-child, table.grid td:last-child { border-right: 0; }
+    table.grid thead tr:first-child th { border-top: 0; background: #fff; color: #000; font-weight: 700; font-size: 8.5px; text-align: center; padding: 4px 3px; line-height: 1.25; }
+    table.grid tbody tr.data-row td { padding: 0; }
+    .plain-cell { padding: 4px 4px; line-height: 1.35; }
+    .sub-top { padding: 3px 4px; line-height: 1.3; }
+    .sub-bot { padding: 3px 4px; border-top: 1px solid #000; line-height: 1.3; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    table.grid tbody tr.sum-inline td.sum-blank { border-top: 0; border-bottom: 0; }
+    table.grid tbody tr.sum-inline td.sum-lbl { padding: 3px 5px; font-size: 10px; text-align: left; }
+    table.grid tbody tr.sum-inline td.sum-val { padding: 3px 5px; font-size: 10px; text-align: right; }
+    table.grid tbody tr.total-row td { padding: 4px 5px; font-size: 10.5px; }
+    table.grid tbody tr.total-row td.words-cell { text-align: left; }
+    .remark-row { padding: 5px 8px; border-bottom: 1px solid #000; font-size: 10.5px; }
+    table.stat-table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+    table.stat-table td { border: 1px solid #000; border-top: 0; padding: 4px 8px; vertical-align: middle; }
+    table.stat-table td:first-child { width: 40%; border-left: 0; }
+    table.stat-table td:last-child { width: 60%; border-right: 0; }
+    .terms-box { padding: 6px 8px; font-size: 10px; line-height: 1.45; }
+    .sign-section { display: flex; justify-content: flex-end; margin-top: 18px; padding-right: 6px; }
+    .sign-box { width: 220px; text-align: center; font-size: 11px; }
+    .sign-space { height: 48px; }
+    .pod-section { margin-top: 14px; }
+    .pod-title { font-size: 11px; font-weight: 700; margin-bottom: 4px; }
+    .pod-box { border: 1px solid #000; min-height: 56px; padding: 8px; display: flex; flex-wrap: wrap; gap: 10px; }
+    .pod-item img { max-width: 160px; max-height: 110px; border: 1px solid #cbd5e1; display: block; }
+    .pod-cap { font-size: 9px; color: #334155; margin-top: 3px; }
+    @media print {
+      body { background: #fff; }
+      .toolbar { display: none !important; }
+      .sheet { margin: 0; width: auto; min-height: auto; box-shadow: none; padding: 4mm; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <strong>Ateka Logistics Customer Bill · ${esc(b.billNumber)}</strong>
+    <div>
+      <button type="button" onclick="window.print()">Print</button>
+      <button class="close" type="button" onclick="window.close()">Close</button>
+    </div>
+  </div>
+  <div class="sheet">
+    <div class="top-bar">
+      <div class="logo-wrap"><img src="${esc(logoUrl)}" alt="Ateka Logistics" /></div>
+      <div class="qr-wrap">${qrImgHtml(qrData, 88)}</div>
+    </div>
+
+    <div class="invoice-frame">
+      <div class="sec">
+        <div class="co-name">${esc(ATEKA_BILL_COMPANY.name)}</div>
+        <div>Registered Office: ${esc(ATEKA_BILL_COMPANY.registeredOffice)}</div>
+        <div>Billing Branch: ${esc(billingBranchLabel)}</div>
+        <div>GSTIN NO: ${esc(ATEKA_BILL_COMPANY.gstin)}</div>
+        <div>State Name: Maharashtra [27]</div>
+      </div>
+
+      <div class="sec">
+        <div style="margin-bottom: 2px;">Service Recipient Name and Address</div>
+        <div><span class="bold">Name:</span> ${esc(b.customerName)}</div>
+        <div><span class="bold">Address:</span> ${esc(b.partyAddress || b.city || "")}</div>
+        <div><span class="bold">GST No:</span> ${esc(b.customerGstin || "")}</div>
+        <div><span class="bold">State Name:</span> ${esc(partyState)}</div>
+      </div>
+
+      <div class="meta-strip">
+        <div><span class="bold">Tax Invoice No :</span> ${esc(b.billNumber)}</div>
+        <div><span class="bold">Tax Invoice Date :</span> ${esc(b.billDate)}</div>
+        <div><span class="bold">Ack.No :</span> ${esc(b.ackNo || "")}</div>
+        <div><span class="bold">Ack Date :</span> ${esc(b.ackDate || "")}</div>
+      </div>
+
+      <table class="grid">
+        <thead>
+          <tr>
+            <th style="width:11%">DOCKET NO<br/>DOCKET DATE</th>
+            <th style="width:15%">CONSIGNOR<br/>CONSIGNEE</th>
+            <th style="width:9%">FROM<br/>TO</th>
+            <th style="width:11%">INVOICE NO<br/>E WAYBILL NO</th>
+            <th style="width:11%">PO NO<br/>SHIPMENT NO</th>
+            <th style="width:10%">FTL TYPE</th>
+            <th style="width:12%">PARTICULARS<br/>PKGS</th>
+            <th style="width:11%">ACTUAL WT<br/>CHARGED WT</th>
+            <th style="width:10%">FREIGHT</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${lineRows || `<tr class="data-row"><td colspan="9" style="text-align:center;padding:12px;">No docket lines</td></tr>`}
+          <tr class="sum-inline">
+            <td colspan="7" class="sum-blank"></td>
+            <td class="sum-lbl bold">TOTAL FREIGHT</td>
+            <td class="num sum-val bold">${dec2(b.baseFreight)}</td>
+          </tr>
+          ${extraSummaryRows}
+          ${taxSummaryRows}
+          <tr class="total-row">
+            <td colspan="7" class="words-cell"><span class="bold">Rs.(in words) :</span> ${esc(b.amountWords)}</td>
+            <td class="bold" style="padding:4px 5px;">Total</td>
+            <td class="num bold">${dec2(b.total)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="remark-row"><span class="bold">Remark :</span> ${esc(b.remark || "OK")}</div>
+
+      <table class="stat-table">
+        <tr><td>GSTIN Registration</td><td>Registered &#8211; Tax payable as per applicable rate</td></tr>
+        <tr><td>SAC CODE</td><td>${esc(b.sacCode)}</td></tr>
+        <tr><td>PAN Number - Ateka Logistics</td><td>${esc(ATEKA_BILL_COMPANY.pan)}</td></tr>
+        <tr><td>CIN - Ateka Logistics</td><td></td></tr>
+      </table>
+
+      <div class="terms-box">
+        <div class="bold">Terms and conditions:</div>
+        <div>1. Subject to Jurisdiction</div>
+        <div>2. All payments to be made in favour of Ateka Logistics payable at</div>
+        <div>3. Bank details - ${esc(ATEKA_BILL_COMPANY.bankLine)}</div>
+        <div>4. Interest @0% applicable on overdue payments</div>
+        <div>5. Subject to terms and conditions contained in service agreement by the buyer with Ateka Logistics.</div>
+      </div>
+    </div>
+
+    <div class="sign-section">
+      <div class="sign-box">
+        <div class="bold">Ateka Logistics</div>
+        <div class="sign-space"></div>
+        <div>Authorised Signatory</div>
+        <div style="margin-top:6px;">Prepared By : ${esc(b.preparedBy)}</div>
+      </div>
+    </div>
+
+    <div class="pod-section">
+      <div class="pod-title">Proof of Delivery (POD) Attachments</div>
+      <div class="pod-box">${podHtml}</div>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  openPrintWindow(b.billNumber || "Ateka Logistics Customer Bill", html);
+}
+
 /** 2) Standard freight bill — cleaner A4 without e-invoice QR/Ack/digital stamp */
 function printStandardFormat(bill: any) {
   const b = normalizeBill(bill);
@@ -1122,9 +1422,20 @@ function printAtekaRoadCarrierFormat(bill: any) {
   openPrintWindow(b.billNumber || "Road Carrier Bill", html);
 }
 
-/** Resolve print format — Road Carrier before generic "Ateka" so ARC bills are not misrouted. */
+/** Resolve print format — explicit format selector wins, then Road Carrier before generic "Ateka". */
 export function resolveBillFormat(bill: any, format?: string | null): BillFormat {
-  const raw = String(format || bill?.billFormat || "").trim();
+  const explicit = String(format || "").trim();
+  const raw = explicit || String(bill?.billFormat || "").trim();
+
+  if (/customer\s*bill|logistics\s*customer/i.test(raw)) {
+    return "Ateka Logistics Customer Bill Format";
+  }
+  if (/road\s*carrier/i.test(raw)) return "Ateka Road Carrier Bill Format";
+  if (/thermal/i.test(raw)) return "Thermal Format";
+  if (/standard/i.test(raw)) return "Standard Bill Format";
+  if (/e-?invoice|formate/i.test(raw)) return "E-Invoice Bill Formate";
+  if (explicit && /ateka/i.test(explicit)) return "Ateka Bill Format";
+
   const billNo = String(bill?.billNumber || "").toUpperCase();
   const dockets = [
     ...(Array.isArray(bill?.consignments) ? bill.consignments : []),
@@ -1134,16 +1445,9 @@ export function resolveBillFormat(bill: any, format?: string | null): BillFormat
     .filter(Boolean);
 
   const looksRoadCarrier =
-    /road\s*carrier/i.test(raw) ||
-    /^BLARC/i.test(billNo) ||
-    dockets.some((d) => /^ARC\d/i.test(d));
+    /^BLARC/i.test(billNo) || dockets.some((d) => /^ARC\d/i.test(d));
 
-  if (looksRoadCarrier || /road\s*carrier/i.test(raw)) {
-    return "Ateka Road Carrier Bill Format";
-  }
-  if (/thermal/i.test(raw)) return "Thermal Format";
-  if (/standard/i.test(raw)) return "Standard Bill Format";
-  if (/e-?invoice|formate/i.test(raw)) return "E-Invoice Bill Formate";
+  if (looksRoadCarrier) return "Ateka Road Carrier Bill Format";
   if (/ateka/i.test(raw)) return "Ateka Bill Format";
   return "Ateka Bill Format";
 }
@@ -1152,6 +1456,7 @@ export async function printCustomerBill(bill: any, format?: string | null) {
   const enriched = await enrichBillForPrint(bill);
   const f = resolveBillFormat(enriched, format);
 
+  if (f === "Ateka Logistics Customer Bill Format") return printAtekaCustomerBillFormat(enriched);
   if (f === "Ateka Road Carrier Bill Format") return printAtekaRoadCarrierFormat(enriched);
   if (f === "Thermal Format") return printThermalFormat(enriched);
   if (f === "Standard Bill Format") return printStandardFormat(enriched);

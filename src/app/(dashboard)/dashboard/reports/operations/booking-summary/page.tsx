@@ -231,7 +231,6 @@ export default function BookingSummaryPage() {
       }
 
       setStep("report");
-      if (data.isMemoryStore) toast.warning("MongoDB unavailable — memory fallback");
       if (opts?.exportExcel) {
         setTimeout(() => exportCsv(type, data), 0);
       }

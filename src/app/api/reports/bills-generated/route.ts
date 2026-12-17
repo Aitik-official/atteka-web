@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/mongodb";
 import { CustomerBill } from "@/models/CustomerBill";
-import { memoryStore } from "@/lib/memoryStore";
 
 function parseDate(value?: string | null) {
   if (!value) return null;
@@ -177,16 +176,8 @@ export async function GET(req: NextRequest) {
     }
 
     const bills = await CustomerBill.find(query).sort({ billDate: -1, createdAt: -1 }).lean();
-    const byNo = new Map<string, any>();
-    for (const b of bills as any[]) {
-      byNo.set(String(b.billNumber || "").toUpperCase(), b);
-    }
-    for (const m of memoryStore.bills || []) {
-      const key = String(m.billNumber || "").toUpperCase();
-      if (key && !byNo.has(key)) byNo.set(key, m);
-    }
 
-    const rows = Array.from(byNo.values())
+    const rows = (bills as any[])
       .map((b) => ({ row: mapRow(b), bill: b }))
       .filter(({ row, bill }) =>
         matchesFilters(row, bill, from, to, billingBranch, collectionBranch, billingParty, billType)
@@ -199,19 +190,7 @@ export async function GET(req: NextRequest) {
       data: rows,
       source: "mongodb"
     });
-  } catch {
-    const rows = (memoryStore.bills || [])
-      .map((b: any) => ({ row: mapRow(b), bill: b }))
-      .filter(({ row, bill }: any) =>
-        matchesFilters(row, bill, from, to, billingBranch, collectionBranch, billingParty, billType)
-      )
-      .map(({ row }: any) => row);
-
-    return NextResponse.json({
-      success: true,
-      count: rows.length,
-      data: rows,
-      isMemoryStore: true
-    });
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message || "Failed to load report" }, { status: 500 });
   }
 }

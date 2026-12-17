@@ -1,68 +1,98 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   Truck,
   CheckCircle2,
   Camera,
   MapPin,
-  Clock,
-  Send,
   Navigation,
   FileCheck,
-  RefreshCw,
   Phone,
-  ShieldCheck,
   ChevronRight,
-  Sparkles
+  Sparkles,
+  RefreshCw
 } from "lucide-react";
 
+type DriverTrip = {
+  tripNo: string;
+  cnNumber: string;
+  consigneeName: string;
+  deliveryAddress: string;
+  packageCount: number;
+  chargedWeight: string;
+  contactPhone: string;
+  vehicleNo: string;
+  route: string;
+  status: "ON_THE_WAY" | "DELIVERED";
+};
+
 export default function DriverMobileEPODPage() {
-  const [selectedTrip, setSelectedTrip] = useState<any | null>(null);
+  const [selectedTrip, setSelectedTrip] = useState<DriverTrip | null>(null);
   const [signatureSaved, setSignatureSaved] = useState(false);
   const [photoUploaded, setPhotoUploaded] = useState(false);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [geoLoc, setGeoLoc] = useState<{ lat: number; lng: number } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [deliveredSuccess, setDeliveredSuccess] = useState(false);
+  const [loadingTrips, setLoadingTrips] = useState(true);
+  const [driverName, setDriverName] = useState("Driver");
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDrawing = useRef(false);
 
-  // Active Assigned Trips for the Driver
-  const [assignedTrips, setAssignedTrips] = useState([
-    {
-      tripNo: "TS-2026-0042",
-      cnNumber: "ALC1263743",
-      consigneeName: "Asian Paints Logistics Hub",
-      deliveryAddress: "C-14, MIDC Industrial Area, Taloja, Navi Mumbai",
-      packageCount: 150,
-      chargedWeight: "3,800 KG",
-      contactPhone: "+91 98201 12345",
-      status: "ON_THE_WAY" // ON_THE_WAY | DELIVERED
-    },
-    {
-      tripNo: "TS-2026-0043",
-      cnNumber: "ALC1263744",
-      consigneeName: "UltraTech Cement Depot",
-      deliveryAddress: "Plot 8, Kalamboli Steel Market, Navi Mumbai",
-      packageCount: 80,
-      chargedWeight: "2,400 KG",
-      contactPhone: "+91 98201 54321",
-      status: "ON_THE_WAY"
+  const [assignedTrips, setAssignedTrips] = useState<DriverTrip[]>([]);
+
+  const loadAssignedDeliveries = useCallback(async () => {
+    setLoadingTrips(true);
+    try {
+      const [meRes, cnRes] = await Promise.all([
+        fetch("/api/auth/me").then((r) => r.json()).catch(() => null),
+        fetch("/api/consignments").then((r) => r.json())
+      ]);
+      if (meRes?.user?.name) setDriverName(meRes.user.name);
+
+      if (cnRes?.success && Array.isArray(cnRes.data)) {
+        const mapped: DriverTrip[] = cnRes.data
+          .filter((c: any) => !["CANCELLED", "DRAFT"].includes(String(c.status || "").toUpperCase()))
+          .slice(0, 30)
+          .map((c: any) => ({
+            tripNo: String(c.tripSheetNo || "DIRECT"),
+            cnNumber: String(c.docketNo || ""),
+            consigneeName: String(c.consignee?.name || c.billingParty || "Consignee"),
+            deliveryAddress: String(c.consignee?.address || c.toLocation || "Destination Hub"),
+            packageCount: Number(c.packageDetails?.packagesCount || 1),
+            chargedWeight: `${Number(c.packageDetails?.chargedWeight || c.packageDetails?.actualWeight || 0).toLocaleString("en-IN")} KG`,
+            contactPhone: String(c.consignee?.phone || c.driverPhone || ""),
+            vehicleNo: String(c.vehicleNo || "Fleet Vehicle"),
+            route: `${c.fromLocation || "Origin"} -> ${c.toLocation || "Destination"}`,
+            status: ["DELIVERED", "BILLED"].includes(String(c.status || "").toUpperCase())
+              ? "DELIVERED"
+              : "ON_THE_WAY"
+          }));
+        setAssignedTrips(mapped);
+      }
+    } catch {
+      setAssignedTrips([]);
+    } finally {
+      setLoadingTrips(false);
     }
-  ]);
+  }, []);
+
+  useEffect(() => {
+    void loadAssignedDeliveries();
+  }, [loadAssignedDeliveries]);
 
   // Capture Geolocation
   useEffect(() => {
     if (typeof window !== "undefined" && "geolocation" in navigator) {
       navigator.geolocation.getCurrentPosition(
         (pos) => setGeoLoc({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-        () => setGeoLoc({ lat: 18.9986, lng: 73.0158 }) // Default to Navi Mumbai coordinates
+        () => setGeoLoc(null)
       );
     }
   }, []);
 
-  // HTML5 Touch Signature Handling
   const startDrawing = (e: React.MouseEvent | React.TouchEvent) => {
     isDrawing.current = true;
     const canvas = canvasRef.current;
@@ -106,31 +136,45 @@ export default function DriverMobileEPODPage() {
   };
 
   const handleCompleteDelivery = async () => {
+    if (!selectedTrip) return;
     setSubmitting(true);
-    // Simulate updating MongoDB via API
     try {
-      if (selectedTrip) {
-        await fetch(`/api/consignments/${selectedTrip.cnNumber}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            status: "Delivered",
-            deliveryNotes: `Mobile EPOD signed on site. GPS: ${geoLoc?.lat.toFixed(4)}, ${geoLoc?.lng.toFixed(4)}`
-          })
-        });
+      let podUrl: string | undefined;
+      if (photoFile) {
+        const fd = new FormData();
+        fd.append("file", photoFile);
+        fd.append("docketNo", selectedTrip.cnNumber);
+        const upRes = await fetch("/api/upload", { method: "POST", body: fd });
+        const upData = await upRes.json().catch(() => null);
+        if (upRes.ok && upData?.data?.fileUrl) {
+          podUrl = upData.data.fileUrl;
+        }
       }
-    } catch (e) {
-      console.log("EPOD update synced locally");
-    }
 
-    setTimeout(() => {
+      const gpsText = geoLoc ? `GPS: ${geoLoc.lat.toFixed(4)}, ${geoLoc.lng.toFixed(4)}` : "GPS unavailable";
+      const res = await fetch(`/api/consignments/${encodeURIComponent(selectedTrip.cnNumber)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: "DELIVERED",
+          ...(podUrl ? { podUrl } : {}),
+          remark: `Mobile EPOD signed on site. ${gpsText}`
+        })
+      });
+
+      if (res.ok) {
+        setDeliveredSuccess(true);
+        setAssignedTrips((prev) =>
+          prev.map((t) => (t.cnNumber === selectedTrip.cnNumber ? { ...t, status: "DELIVERED" } : t))
+        );
+      }
+    } finally {
       setSubmitting(false);
-      setDeliveredSuccess(true);
-      setAssignedTrips((prev) =>
-        prev.map((t) => (t.cnNumber === selectedTrip?.cnNumber ? { ...t, status: "DELIVERED" } : t))
-      );
-    }, 800);
+    }
   };
+
+  const activeVehicle = assignedTrips.find((t) => t.vehicleNo)?.vehicleNo || "Fleet Portal";
+  const pendingCount = assignedTrips.filter((t) => t.status === "ON_THE_WAY").length;
 
   return (
     <div className="max-w-md mx-auto min-h-screen bg-slate-50 text-slate-800 pb-12">
@@ -142,13 +186,20 @@ export default function DriverMobileEPODPage() {
           </div>
           <div>
             <h1 className="font-extrabold text-sm tracking-tight leading-none">Ateka Driver EPOD</h1>
-            <span className="text-[10px] text-emerald-400 font-mono font-medium">Vehicle MH-04-GP-1928 &bull; Online</span>
+            <span className="text-[10px] text-emerald-400 font-mono font-medium">
+              {activeVehicle} &bull; Online
+            </span>
           </div>
         </div>
-        <div className="flex items-center gap-1.5 text-xs bg-slate-800 px-2.5 py-1 rounded-full text-slate-300 font-mono">
-          <MapPin className="w-3 h-3 text-emerald-400" />
-          <span>Navi Mumbai</span>
-        </div>
+        <button
+          type="button"
+          onClick={() => void loadAssignedDeliveries()}
+          className="flex items-center gap-1.5 text-xs bg-slate-800 px-2.5 py-1 rounded-full text-slate-300 font-mono hover:bg-slate-700"
+          title="Refresh deliveries"
+        >
+          <RefreshCw className={`w-3 h-3 text-emerald-400 ${loadingTrips ? "animate-spin" : ""}`} />
+          <span>Sync</span>
+        </button>
       </div>
 
       <div className="p-4 space-y-4">
@@ -157,11 +208,13 @@ export default function DriverMobileEPODPage() {
           <div className="flex justify-between items-start">
             <div>
               <span className="text-[10px] uppercase font-bold tracking-wider text-blue-200">Assigned Driver</span>
-              <h2 className="text-base font-bold">Ram Singh Yadav</h2>
-              <p className="text-xs text-blue-100 font-mono mt-0.5">Route: Mumbai ➔ Taloja Industrial MIDC</p>
+              <h2 className="text-base font-bold">{driverName}</h2>
+              <p className="text-xs text-blue-100 font-mono mt-0.5">
+                {assignedTrips[0]?.route || "Active Consignment Deliveries"}
+              </p>
             </div>
             <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-bold rounded-md">
-              2 Deliveries
+              {pendingCount} Pending
             </span>
           </div>
         </div>
@@ -169,45 +222,60 @@ export default function DriverMobileEPODPage() {
         {/* Assigned Deliveries List */}
         {!selectedTrip ? (
           <div className="space-y-3">
-            <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider px-1">Today&apos;s Deliveries</h3>
-            {assignedTrips.map((trip) => (
-              <div
-                key={trip.cnNumber}
-                onClick={() => {
-                  setSelectedTrip(trip);
-                  setDeliveredSuccess(trip.status === "DELIVERED");
-                  setSignatureSaved(false);
-                  setPhotoUploaded(false);
-                }}
-                className="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs hover:border-blue-400 cursor-pointer transition-all space-y-2.5"
-              >
-                <div className="flex justify-between items-center">
-                  <span className="font-mono font-bold text-blue-600 text-xs">{trip.cnNumber}</span>
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                      trip.status === "DELIVERED"
-                        ? "bg-emerald-100 text-emerald-800"
-                        : "bg-amber-100 text-amber-800"
-                    }`}
-                  >
-                    {trip.status === "DELIVERED" ? "✓ Delivered" : "In Transit"}
-                  </span>
-                </div>
-                <div>
-                  <h4 className="font-bold text-slate-900 text-sm leading-snug">{trip.consigneeName}</h4>
-                  <p className="text-xs text-slate-500 flex items-start gap-1 mt-1">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-                    <span>{trip.deliveryAddress}</span>
-                  </p>
-                </div>
-                <div className="flex justify-between items-center pt-2 border-t border-slate-100 text-xs">
-                  <span className="text-slate-600 font-mono">{trip.packageCount} Pkgs &bull; {trip.chargedWeight}</span>
-                  <span className="font-bold text-blue-600 flex items-center gap-1 text-[11px]">
-                    Open EPOD <ChevronRight className="w-3.5 h-3.5" />
-                  </span>
-                </div>
+            <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider px-1">
+              Assigned Consignments ({assignedTrips.length})
+            </h3>
+            {loadingTrips ? (
+              <div className="bg-white rounded-2xl p-6 border border-slate-200 text-center text-xs text-slate-500">
+                Loading consignments from TMS...
               </div>
-            ))}
+            ) : assignedTrips.length === 0 ? (
+              <div className="bg-white rounded-2xl p-6 border border-slate-200 text-center text-xs text-slate-500">
+                No active consignments available for EPOD.
+              </div>
+            ) : (
+              assignedTrips.map((trip) => (
+                <div
+                  key={trip.cnNumber}
+                  onClick={() => {
+                    setSelectedTrip(trip);
+                    setDeliveredSuccess(trip.status === "DELIVERED");
+                    setSignatureSaved(false);
+                    setPhotoUploaded(false);
+                    setPhotoFile(null);
+                  }}
+                  className="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs hover:border-blue-400 cursor-pointer transition-all space-y-2.5"
+                >
+                  <div className="flex justify-between items-center">
+                    <span className="font-mono font-bold text-blue-600 text-xs">{trip.cnNumber}</span>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        trip.status === "DELIVERED"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {trip.status === "DELIVERED" ? "✓ Delivered" : "In Transit"}
+                    </span>
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-slate-900 text-sm leading-snug">{trip.consigneeName}</h4>
+                    <p className="text-xs text-slate-500 flex items-start gap-1 mt-1">
+                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                      <span>{trip.deliveryAddress}</span>
+                    </p>
+                  </div>
+                  <div className="flex justify-between items-center pt-2 border-t border-slate-100 text-xs">
+                    <span className="text-slate-600 font-mono">
+                      {trip.packageCount} Pkgs &bull; {trip.chargedWeight}
+                    </span>
+                    <span className="font-bold text-blue-600 flex items-center gap-1 text-[11px]">
+                      Open EPOD <ChevronRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         ) : (
           /* EPOD Submission View */
@@ -222,12 +290,14 @@ export default function DriverMobileEPODPage() {
             <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs space-y-2">
               <div className="flex justify-between items-center border-b border-slate-100 pb-2">
                 <span className="font-mono font-bold text-blue-600 text-xs">{selectedTrip.cnNumber}</span>
-                <a
-                  href={`tel:${selectedTrip.contactPhone}`}
-                  className="px-2.5 py-1 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-lg flex items-center gap-1 border border-emerald-200"
-                >
-                  <Phone className="w-3 h-3" /> Call Receiver
-                </a>
+                {selectedTrip.contactPhone && (
+                  <a
+                    href={`tel:${selectedTrip.contactPhone}`}
+                    className="px-2.5 py-1 bg-emerald-50 text-emerald-700 text-xs font-bold rounded-lg flex items-center gap-1 border border-emerald-200"
+                  >
+                    <Phone className="w-3 h-3" /> Call Receiver
+                  </a>
+                )}
               </div>
               <h3 className="font-bold text-slate-900 text-sm">{selectedTrip.consigneeName}</h3>
               <p className="text-xs text-slate-600">{selectedTrip.deliveryAddress}</p>
@@ -238,7 +308,7 @@ export default function DriverMobileEPODPage() {
                 <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
                 <h4 className="font-bold text-slate-900 text-base">Delivery Confirmed!</h4>
                 <p className="text-xs text-slate-600">
-                  Electronic Proof of Delivery (EPOD) and touch signature uploaded to central TMS.
+                  Electronic Proof of Delivery (EPOD) synced to central TMS.
                 </p>
                 <div className="pt-2">
                   <button
@@ -251,7 +321,6 @@ export default function DriverMobileEPODPage() {
               </div>
             ) : (
               <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs space-y-4">
-                {/* Touch Signature Pad */}
                 <div>
                   <div className="flex justify-between items-center mb-1.5">
                     <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
@@ -281,7 +350,6 @@ export default function DriverMobileEPODPage() {
                   <span className="text-[10px] text-slate-400 block mt-1">Sign with finger inside the box</span>
                 </div>
 
-                {/* Photo Capture */}
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1.5">
                     Photo of Stamped Delivery Challan
@@ -295,13 +363,16 @@ export default function DriverMobileEPODPage() {
                       type="file"
                       accept="image/*"
                       capture="environment"
-                      onChange={() => setPhotoUploaded(true)}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0] || null;
+                        setPhotoFile(f);
+                        setPhotoUploaded(!!f);
+                      }}
                       className="hidden"
                     />
                   </label>
                 </div>
 
-                {/* GPS Stamp */}
                 <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs font-mono text-slate-600">
                   <span className="flex items-center gap-1">
                     <Navigation className="w-3.5 h-3.5 text-blue-600" /> GPS Tag:
@@ -327,4 +398,3 @@ export default function DriverMobileEPODPage() {
     </div>
   );
 }
-
