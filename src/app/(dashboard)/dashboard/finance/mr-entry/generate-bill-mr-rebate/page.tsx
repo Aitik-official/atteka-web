@@ -99,17 +99,41 @@ function fmt(n: number) {
   });
 }
 
+function round2(n: number) {
+  return Number((Number(n) || 0).toFixed(2));
+}
+
+/** Net received = Pending − TDS − Freight Rebate − Claim − Unadjusted */
 function netFor(line: Pick<BillLine, "pendingAmount" | "tds" | "freightRebate" | "claim" | "unadjustedAmount">) {
-  return Number(
+  return round2(
     Math.max(
       0,
-      Number(line.pendingAmount || 0) -
-        Number(line.tds || 0) -
-        Number(line.freightRebate || 0) -
-        Number(line.claim || 0) -
-        Number(line.unadjustedAmount || 0)
-    ).toFixed(2)
+      round2(line.pendingAmount) -
+        round2(line.tds) -
+        round2(line.freightRebate) -
+        round2(line.claim) -
+        round2(line.unadjustedAmount)
+    )
   );
+}
+
+function pctOf(amount: number, rate: number) {
+  return round2((round2(amount) * (Number(rate) || 0)) / 100);
+}
+
+function splitBillAmounts(r: BillRow) {
+  const billAmount = round2(r.billAmount || 0);
+  let freight = round2(r.freightAmount ?? 0);
+  let gst = round2(r.gstAmount || 0);
+  if (billAmount > 0 && gst === billAmount && freight === billAmount) gst = 0;
+  else if (billAmount > 0 && gst === billAmount && freight > 0 && freight < billAmount) {
+    gst = round2(billAmount - freight);
+  } else if (gst > billAmount) {
+    gst = round2(Math.max(0, billAmount - freight));
+  }
+  if (freight <= 0) freight = round2(Math.max(0, billAmount - gst));
+  const pending = round2(r.pendingAmount ?? billAmount);
+  return { freight, gst, billAmount, pending };
 }
 
 function fieldBox(label: string, children: React.ReactNode, className = "") {
@@ -153,6 +177,7 @@ export default function GenerateBillMrRebatePage() {
   const [manualMrNo, setManualMrNo] = useState("");
   const [tdsType, setTdsType] = useState("");
   const [tdsRate, setTdsRate] = useState(0);
+  const [rebateRate, setRebateRate] = useState(0);
   const [billLines, setBillLines] = useState<BillLine[]>([]);
   const [mode, setMode] = useState("DD");
   const [depositedAccount, setDepositedAccount] = useState(BANK_ACCOUNTS[0]);
@@ -270,10 +295,20 @@ export default function GenerateBillMrRebatePage() {
     );
   }, [billLines]);
 
-  const syncPaymentFromNet = (net: number) => {
-    setChequeAmount(net);
-    setAmountToBeAccounted(net);
-    setCollectedAmount(net);
+  const syncExcess = (collected: number, accounted: number) => {
+    const diff = round2(collected - accounted);
+    setExcessSign(diff >= 0 ? "+" : "-");
+    setExcessAmount(Math.abs(diff));
+  };
+
+  const syncPaymentFromNet = (net: number, onAcct = onAcctBalance) => {
+    const accounted = round2(net);
+    const cheque = accounted;
+    const collected = round2(cheque + Number(onAcct || 0));
+    setChequeAmount(cheque);
+    setAmountToBeAccounted(accounted);
+    setCollectedAmount(collected);
+    syncExcess(collected, accounted);
   };
 
   const openEntry = () => {
@@ -288,22 +323,25 @@ export default function GenerateBillMrRebatePage() {
     setPartyAddress(first.partyAddress || "");
     setManualMrPrefix(`${(first.branchCode || "ALC1").replace(/[^A-Za-z]/g, "").slice(0, 3)}126`);
     setManualMrNo(String(Math.floor(Math.random() * 90000) + 10000).slice(-5));
+    setTdsRate(0);
+    setRebateRate(0);
+    setOnAcctBalance(0);
 
     const lines: BillLine[] = picked.map((r) => {
-      const pending = Number(r.pendingAmount ?? r.billAmount ?? 0);
+      const parts = splitBillAmounts(r);
       const line: BillLine = {
         billNumber: r.billNumber,
         manualBillNumber: r.manualBillNumber || r.billNumber,
         billDate: r.billDateLabel || r.generationDate,
-        amount: Number(r.freightAmount ?? r.billAmount ?? 0),
-        gstAmount: Number(r.gstAmount || 0),
-        billAmount: Number(r.billAmount || 0),
-        pendingAmount: pending,
+        amount: parts.freight,
+        gstAmount: parts.gst,
+        billAmount: parts.billAmount,
+        pendingAmount: parts.pending,
         tds: 0,
         freightRebate: 0,
         claim: 0,
         unadjustedAmount: 0,
-        netRecdAmount: pending,
+        netRecdAmount: parts.pending,
         shortPaymentType: "Deduction",
         shortPaymentRemark: "",
         consignments: r.consignments || []
@@ -312,7 +350,10 @@ export default function GenerateBillMrRebatePage() {
       return line;
     });
     setBillLines(lines);
-    syncPaymentFromNet(lines.reduce((s, l) => s + l.netRecdAmount, 0));
+    syncPaymentFromNet(
+      lines.reduce((s, l) => s + l.netRecdAmount, 0),
+      0
+    );
     setRemark("");
     setShowDeductionPopup(false);
     setShowBillLookup(false);
@@ -323,14 +364,34 @@ export default function GenerateBillMrRebatePage() {
     setStep("entry");
   };
 
+  const clampDeductions = (line: BillLine): BillLine => {
+    const pending = round2(line.pendingAmount);
+    let tds = Math.max(0, round2(line.tds));
+    let freightRebate = Math.max(0, round2(line.freightRebate));
+    let claim = Math.max(0, round2(line.claim));
+    let unadjustedAmount = Math.max(0, round2(line.unadjustedAmount));
+    let used = tds + freightRebate + claim + unadjustedAmount;
+    if (used > pending) {
+      // Keep priority: TDS → Rebate → Claim → Unadjusted
+      tds = Math.min(tds, pending);
+      freightRebate = Math.min(freightRebate, Math.max(0, pending - tds));
+      claim = Math.min(claim, Math.max(0, pending - tds - freightRebate));
+      unadjustedAmount = Math.min(
+        unadjustedAmount,
+        Math.max(0, pending - tds - freightRebate - claim)
+      );
+      used = tds + freightRebate + claim + unadjustedAmount;
+    }
+    const merged = { ...line, tds, freightRebate, claim, unadjustedAmount };
+    merged.netRecdAmount = netFor(merged);
+    return merged;
+  };
+
   const updateLine = (idx: number, patch: Partial<BillLine>) => {
     setBillLines((prev) => {
       const next = prev.map((l, i) => {
         if (i !== idx) return l;
-        const merged = { ...l, ...patch };
-        // Auto TDS from rate when rate changes globally is handled separately
-        merged.netRecdAmount = netFor(merged);
-        return merged;
+        return clampDeductions({ ...l, ...patch });
       });
       syncPaymentFromNet(next.reduce((s, l) => s + l.netRecdAmount, 0));
       return next;
@@ -338,14 +399,30 @@ export default function GenerateBillMrRebatePage() {
   };
 
   const applyTdsRate = (rate: number) => {
-    setTdsRate(rate);
+    const safe = Math.max(0, Number(rate) || 0);
+    setTdsRate(safe);
     setBillLines((prev) => {
-      const next = prev.map((l) => {
-        const tds = Number(((Number(l.pendingAmount || 0) * rate) / 100).toFixed(2));
-        const merged = { ...l, tds };
-        merged.netRecdAmount = netFor(merged);
-        return merged;
-      });
+      const next = prev.map((l) =>
+        clampDeductions({
+          ...l,
+          tds: pctOf(l.pendingAmount, safe)
+        })
+      );
+      syncPaymentFromNet(next.reduce((s, l) => s + l.netRecdAmount, 0));
+      return next;
+    });
+  };
+
+  const applyRebateRate = (rate: number) => {
+    const safe = Math.max(0, Number(rate) || 0);
+    setRebateRate(safe);
+    setBillLines((prev) => {
+      const next = prev.map((l) =>
+        clampDeductions({
+          ...l,
+          freightRebate: pctOf(l.pendingAmount, safe)
+        })
+      );
       syncPaymentFromNet(next.reduce((s, l) => s + l.netRecdAmount, 0));
       return next;
     });
@@ -427,13 +504,11 @@ export default function GenerateBillMrRebatePage() {
         if (!billSpecific.length) return line;
         const enteredReb = billSpecific.reduce((s, r) => s + Number(r.freightRebate || 0), 0);
         const enteredClaim = billSpecific.reduce((s, r) => s + Number(r.claimDeduction || 0), 0);
-        const merged = {
+        return clampDeductions({
           ...line,
-          freightRebate: Number((enteredReb || line.freightRebate).toFixed(2)),
-          claim: Number((enteredClaim || line.claim).toFixed(2))
-        };
-        merged.netRecdAmount = netFor(merged);
-        return merged;
+          freightRebate: round2(enteredReb || line.freightRebate),
+          claim: round2(enteredClaim || line.claim)
+        });
       });
       syncPaymentFromNet(next.reduce((s, l) => s + l.netRecdAmount, 0));
       return next;
@@ -473,6 +548,7 @@ export default function GenerateBillMrRebatePage() {
         manualMrNo,
         tdsType,
         tdsRate,
+        rebatePercent: rebateRate,
         partyCode: partyCodeName.split(":")[0]?.trim() || "",
         partyName: partyCodeName,
         partyAddress,
@@ -940,12 +1016,37 @@ export default function GenerateBillMrRebatePage() {
               )}
               {fieldBox(
                 "Calculate TDS Rate (in %)",
-                <input
-                  type="number"
-                  value={tdsRate}
-                  onChange={(e) => applyTdsRate(Number(e.target.value) || 0)}
-                  className={inputCls}
-                />
+                <div>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={tdsRate}
+                    onChange={(e) => applyTdsRate(Number(e.target.value) || 0)}
+                    className={inputCls}
+                  />
+                  <p className="mt-1 text-[10px] text-slate-500">
+                    TDS Amt = Pending × {tdsRate || 0}% →{" "}
+                    <span className="font-semibold text-slate-700">{fmt(totals.tds)}</span>
+                  </p>
+                </div>
+              )}
+              {fieldBox(
+                "Freight Rebate Rate (in %)",
+                <div>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={rebateRate}
+                    onChange={(e) => applyRebateRate(Number(e.target.value) || 0)}
+                    className={inputCls}
+                  />
+                  <p className="mt-1 text-[10px] text-slate-500">
+                    Rebate Amt = Pending × {rebateRate || 0}% →{" "}
+                    <span className="font-semibold text-slate-700">{fmt(totals.rebate)}</span>
+                  </p>
+                </div>
               )}
             </div>
 
@@ -964,9 +1065,9 @@ export default function GenerateBillMrRebatePage() {
                         "GST Amount",
                         "Bill Amount",
                         "Pending Amount",
-                        "TDS",
-                        "Freight Rebate",
-                        "Claim",
+                        "TDS Amt (₹)",
+                        "Freight Rebate (₹)",
+                        "Claim (₹)",
                         "Unadjusted Amount",
                         "Net Recd. Amount",
                         "Short Payment Type",
@@ -993,22 +1094,36 @@ export default function GenerateBillMrRebatePage() {
                         <td className="border border-slate-200 px-1 py-1">
                           <input
                             type="number"
+                            min={0}
+                            step="0.01"
                             value={l.tds}
-                            onChange={(e) => updateLine(idx, { tds: Number(e.target.value) || 0 })}
-                            className="w-20 h-8 px-1 border border-slate-300 rounded text-right"
-                          />
-                        </td>
-                        <td className="border border-slate-200 px-1 py-1">
-                          <input
-                            type="number"
-                            value={l.freightRebate}
-                            onChange={(e) => updateLine(idx, { freightRebate: Number(e.target.value) || 0 })}
+                            onChange={(e) => {
+                              setTdsRate(0);
+                              updateLine(idx, { tds: Number(e.target.value) || 0 });
+                            }}
                             className="w-24 h-8 px-1 border border-slate-300 rounded text-right"
+                            title="TDS amount in ₹ (use TDS Rate % above to auto-calculate)"
                           />
                         </td>
                         <td className="border border-slate-200 px-1 py-1">
                           <input
                             type="number"
+                            min={0}
+                            step="0.01"
+                            value={l.freightRebate}
+                            onChange={(e) => {
+                              setRebateRate(0);
+                              updateLine(idx, { freightRebate: Number(e.target.value) || 0 });
+                            }}
+                            className="w-24 h-8 px-1 border border-slate-300 rounded text-right"
+                            title="Freight rebate amount in ₹"
+                          />
+                        </td>
+                        <td className="border border-slate-200 px-1 py-1">
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.01"
                             value={l.claim}
                             onChange={(e) => updateLine(idx, { claim: Number(e.target.value) || 0 })}
                             className="w-20 h-8 px-1 border border-slate-300 rounded text-right"
@@ -1017,6 +1132,8 @@ export default function GenerateBillMrRebatePage() {
                         <td className="border border-slate-200 px-1 py-1">
                           <input
                             type="number"
+                            min={0}
+                            step="0.01"
                             value={l.unadjustedAmount}
                             onChange={(e) =>
                               updateLine(idx, { unadjustedAmount: Number(e.target.value) || 0 })
@@ -1077,6 +1194,13 @@ export default function GenerateBillMrRebatePage() {
                   </tbody>
                 </table>
               </div>
+              <div className="px-3 py-2 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-600">
+                Formula:{" "}
+                <span className="font-mono">
+                  Pending {fmt(totals.pending)} − TDS {fmt(totals.tds)} − Rebate {fmt(totals.rebate)} − Claim{" "}
+                  {fmt(totals.claim)} − Unadj {fmt(totals.unadj)} = Net {fmt(totals.net)}
+                </span>
+              </div>
             </div>
 
             <div className="border border-slate-200 rounded-md p-3 space-y-3">
@@ -1129,8 +1253,16 @@ export default function GenerateBillMrRebatePage() {
                   "Cheque Amount",
                   <input
                     type="number"
+                    min={0}
+                    step="0.01"
                     value={chequeAmount}
-                    onChange={(e) => setChequeAmount(Number(e.target.value) || 0)}
+                    onChange={(e) => {
+                      const cheque = Number(e.target.value) || 0;
+                      setChequeAmount(cheque);
+                      const collected = round2(cheque + Number(onAcctBalance || 0));
+                      setCollectedAmount(collected);
+                      syncExcess(collected, amountToBeAccounted);
+                    }}
                     className={inputCls}
                   />
                 )}
@@ -1138,8 +1270,15 @@ export default function GenerateBillMrRebatePage() {
                   "On Acct. Balance Rs.",
                   <input
                     type="number"
+                    step="0.01"
                     value={onAcctBalance}
-                    onChange={(e) => setOnAcctBalance(Number(e.target.value) || 0)}
+                    onChange={(e) => {
+                      const onAcct = Number(e.target.value) || 0;
+                      setOnAcctBalance(onAcct);
+                      const collected = round2(Number(chequeAmount || 0) + onAcct);
+                      setCollectedAmount(collected);
+                      syncExcess(collected, amountToBeAccounted);
+                    }}
                     className={inputCls}
                   />
                 )}
@@ -1147,8 +1286,14 @@ export default function GenerateBillMrRebatePage() {
                   "Amount to be Accounted",
                   <input
                     type="number"
+                    min={0}
+                    step="0.01"
                     value={amountToBeAccounted}
-                    onChange={(e) => setAmountToBeAccounted(Number(e.target.value) || 0)}
+                    onChange={(e) => {
+                      const accounted = Number(e.target.value) || 0;
+                      setAmountToBeAccounted(accounted);
+                      syncExcess(collectedAmount, accounted);
+                    }}
                     className={inputCls}
                   />
                 )}
@@ -1156,8 +1301,14 @@ export default function GenerateBillMrRebatePage() {
                   "Collected Amount",
                   <input
                     type="number"
+                    min={0}
+                    step="0.01"
                     value={collectedAmount}
-                    onChange={(e) => setCollectedAmount(Number(e.target.value) || 0)}
+                    onChange={(e) => {
+                      const collected = Number(e.target.value) || 0;
+                      setCollectedAmount(collected);
+                      syncExcess(collected, amountToBeAccounted);
+                    }}
                     className={inputCls}
                   />
                 )}

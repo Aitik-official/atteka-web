@@ -455,9 +455,20 @@ export async function listBillsForMr(filters: {
 
   return bills.map((b) => {
     const iso = toIso(b.billDate);
-    const freight = Number(b.totalFreight || 0);
-    const gst = Number(b.taxAmount || 0);
-    const total = Number(b.grandTotal || freight + gst);
+    let freight = Number(b.totalFreight || 0);
+    let gst = Number(b.taxAmount || 0);
+    const total = Number(b.grandTotal || freight + gst || 0);
+    // Guard bad seeds where taxAmount/freight were stored as the full grand total
+    if (total > 0 && gst === total && freight === total) {
+      gst = 0;
+    } else if (total > 0 && gst === total && freight > 0 && freight < total) {
+      gst = Number((total - freight).toFixed(2));
+    } else if (total > 0 && gst > total) {
+      gst = Number(Math.max(0, total - freight).toFixed(2));
+    }
+    if (freight <= 0 && total > 0) {
+      freight = Number(Math.max(0, total - gst).toFixed(2));
+    }
     return {
       billNumber: b.billNumber,
       manualBillNumber: b.billNumber,
@@ -473,7 +484,7 @@ export async function listBillsForMr(filters: {
       gstAmount: gst,
       billAmount: total,
       pendingAmount: total,
-      unadjustedAmount: total,
+      unadjustedAmount: 0,
       generationDate: toLabel(iso),
       generationDateIso: iso,
       billDateLabel: toLabel(iso),
@@ -516,6 +527,8 @@ export async function generateBillMr(body: {
   let total = 0;
   let rebate = 0;
   let tds = 0;
+  let claim = 0;
+  let unadjusted = 0;
   const allocated = bills.map((b) => {
     const line = billLines.find(
       (l) => String(l.billNumber || "").toUpperCase() === String(b.billNumber).toUpperCase()
@@ -523,25 +536,40 @@ export async function generateBillMr(body: {
     const amt = Number(line?.pendingAmount ?? line?.billAmount ?? b.grandTotal ?? 0);
     const reb = Number(line?.freightRebate ?? (rebatePct ? (amt * rebatePct) / 100 : 0));
     const tdsAmt = Number(line?.tds || 0);
+    const claimAmt = Number(line?.claim || 0);
+    const unadjAmt = Number(line?.unadjustedAmount || 0);
+    const netFromLine = Number(line?.netRecdAmount);
+    const net =
+      Number.isFinite(netFromLine) && netFromLine >= 0
+        ? netFromLine
+        : Number(Math.max(0, amt - tdsAmt - reb - claimAmt - unadjAmt).toFixed(2));
     total += amt;
     rebate += reb;
     tds += tdsAmt;
+    claim += claimAmt;
+    unadjusted += unadjAmt;
     return {
       billNumber: b.billNumber,
       amount: Number(amt.toFixed(2)),
-      rebate: Number(reb.toFixed(2))
+      rebate: Number(reb.toFixed(2)),
+      tds: Number(tdsAmt.toFixed(2)),
+      claim: Number(claimAmt.toFixed(2)),
+      unadjusted: Number(unadjAmt.toFixed(2)),
+      netReceived: Number(net.toFixed(2))
     };
   });
 
-  const collectedFromLines = billLines.reduce(
-    (s, l) => s + Number(l.netRecdAmount || 0),
-    0
-  );
+  const collectedFromLines = billLines.length
+    ? billLines.reduce((s, l) => s + Number(l.netRecdAmount || 0), 0)
+    : allocated.reduce((s, a) => s + Number(a.netReceived || 0), 0);
   const collectedFromPayment = Number(body.payment?.collectedAmount || body.payment?.chequeAmount || 0);
-  const totalReceived =
-    collectedFromPayment ||
-    collectedFromLines ||
-    Number((total - rebate - tds).toFixed(2));
+  const totalReceived = Number(
+    (
+      collectedFromPayment ||
+      collectedFromLines ||
+      Math.max(0, total - rebate - tds - claim - unadjusted)
+    ).toFixed(2)
+  );
 
   const seq = Date.now().toString().slice(-5);
   const branch = String(body.mrBranch || bills[0].billingBranch || "ALC1")

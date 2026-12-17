@@ -51,7 +51,7 @@ export default function PrepareLoadingSlipPage() {
   const [bookedCns, setBookedCns] = useState<any[]>([]);
 
   const [customerName, setCustomerName] = useState("");
-  const [tripSheetNo] = useState(`TS${Date.now().toString().slice(-8)}`);
+  const [tripSheetNo, setTripSheetNo] = useState(`TS${Date.now().toString().slice(-8)}`);
   const [tripDate, setTripDate] = useState(todayInput());
   const [tripTime, setTripTime] = useState("12:00");
   const [manualTripSheetNo, setManualTripSheetNo] = useState("");
@@ -76,6 +76,27 @@ export default function PrepareLoadingSlipPage() {
   const [docketLines, setDocketLines] = useState<DocketLine[]>([]);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [step, setStep] = useState<"form" | "confirmed">("form");
+  const [confirmation, setConfirmation] = useState<{
+    tripSheetNo: string;
+    manualTripSheetNo: string;
+    message: string;
+    customerName: string;
+    vehicleNo: string;
+    vehicleType: string;
+    tripDate: string;
+    tripTime: string;
+    location: string;
+    pickupLocation: string;
+    deliveryLocation: string;
+    driverName: string;
+    driverMobile: string;
+    freight: number;
+    advanceAmt: number;
+    balanceAmt: number;
+    docketCount: number;
+    dockets: { docketNo: string; consignorName: string; consigneeName: string }[];
+  } | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -250,13 +271,38 @@ export default function PrepareLoadingSlipPage() {
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        const tripNo = data.data?.tripSheetNo || tripSheetNo || "";
-        setFeedback({
-          type: "success",
-          message: `${data.message}. They now appear on Bill Generation — upload POD before confirming the bill.`
-        });
+        const tripNo = String(data.data?.tripSheetNo || tripSheetNo || "").toUpperCase();
+        const confirmPayload = {
+          tripSheetNo: tripNo,
+          manualTripSheetNo: String(data.data?.manualTripSheetNo || manualTripSheetNo || ""),
+          message:
+            data.message ||
+            `Loading Slip ${tripNo} prepared with ${selected.length} docket(s)`,
+          customerName,
+          vehicleNo,
+          vehicleType,
+          tripDate,
+          tripTime,
+          location,
+          pickupLocation,
+          deliveryLocation,
+          driverName,
+          driverMobile,
+          freight: Number(freight) || 0,
+          advanceAmt: Number(advanceAmt) || 0,
+          balanceAmt: Number(balanceAmt) || 0,
+          docketCount: selected.length,
+          dockets: selected.map((d) => ({
+            docketNo: d.docketNo,
+            consignorName: d.consignorName,
+            consigneeName: d.consigneeName
+          }))
+        };
+        setConfirmation(confirmPayload);
+        setStep("confirmed");
+        setFeedback(null);
         toast.document(
-          `${data.message}. Dockets are ready on Bill Generation — upload POD before confirming the bill.`,
+          `${confirmPayload.message}. Dockets are ready on Bill Generation — upload POD before confirming the bill.`,
           { title: "Trip Sheet No", code: tripNo }
         );
         // Remove assigned from local pools
@@ -277,13 +323,216 @@ export default function PrepareLoadingSlipPage() {
     }
   };
 
+  const startNewSheet = () => {
+    setConfirmation(null);
+    setFeedback(null);
+    setCustomerName("");
+    setTripSheetNo(`TS${Date.now().toString().slice(-8)}`);
+    setManualTripSheetNo("");
+    setVendorName("");
+    setVendorCode("Auto");
+    setVehicleNo("");
+    setVehicleType("");
+    setVehicleTypeLinkedOnce(false);
+    setDriverName("");
+    setDriverMobile("");
+    setFreight(0);
+    setAdvanceAmt(0);
+    setBalanceAmt(0);
+    setStartKm(0);
+    setSpecialInstructions("");
+    setDocketLines([]);
+    setShowDockets(true);
+    setTripDate(todayInput());
+    setTripTime("12:00");
+    setStep("form");
+  };
+
+  if (step === "confirmed" && confirmation) {
+    return (
+      <div className="space-y-4 pb-16 max-w-4xl mx-auto">
+        <PageHeader
+          moduleCode="C709"
+          title="Trip Sheet Confirmed"
+          subtitle="Operations · Freight & Vehicle Management · Prepare Loading Slip"
+          actions={
+            <button
+              type="button"
+              onClick={startNewSheet}
+              className="px-3 py-1.5 text-xs text-slate-700 bg-white hover:bg-slate-50 rounded-lg border border-slate-200 font-medium inline-flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Prepare Another
+            </button>
+          }
+        />
+
+        <div className="bg-white border border-slate-200 shadow-sm overflow-hidden rounded-xl">
+          <div className="bg-[#0171d3] text-white px-4 py-3 flex items-center gap-2">
+            <CheckCircle2 className="w-5 h-5" />
+            <h1 className="text-sm font-semibold">Loading Slip Confirmed</h1>
+          </div>
+
+          <div className="p-5 space-y-4">
+            <div className="rounded-md bg-emerald-600 text-white px-4 py-2.5 text-sm font-semibold">
+              Following document has been successfully generated:
+            </div>
+
+            <div className="overflow-x-auto border border-slate-200 rounded-md">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-700">
+                    <th className="text-left px-3 py-2 border-b">Document name</th>
+                    <th className="text-left px-3 py-2 border-b">Document Number</th>
+                    <th className="text-left px-3 py-2 border-b">Manual No</th>
+                    <th className="text-right px-3 py-2 border-b">Dockets</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="px-3 py-2.5 border-b">Loading Slip / Trip Sheet</td>
+                    <td className="px-3 py-2.5 border-b font-mono font-bold text-[#0171d3]">
+                      {confirmation.tripSheetNo}
+                    </td>
+                    <td className="px-3 py-2.5 border-b font-mono text-slate-700">
+                      {confirmation.manualTripSheetNo || "—"}
+                    </td>
+                    <td className="px-3 py-2.5 border-b text-right font-semibold">
+                      {confirmation.docketCount}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-lg border border-slate-200 p-3 space-y-1.5">
+                <p className="text-[10px] uppercase font-bold text-slate-400">Trip details</p>
+                <p>
+                  <span className="text-slate-500">Customer:</span>{" "}
+                  <span className="font-semibold text-slate-800">{confirmation.customerName}</span>
+                </p>
+                <p>
+                  <span className="text-slate-500">Date / Time:</span>{" "}
+                  <span className="font-semibold text-slate-800">
+                    {confirmation.tripDate} {confirmation.tripTime}
+                  </span>
+                </p>
+                <p>
+                  <span className="text-slate-500">Location:</span>{" "}
+                  <span className="font-semibold text-slate-800">{confirmation.location || "—"}</span>
+                </p>
+                <p>
+                  <span className="text-slate-500">Route:</span>{" "}
+                  <span className="font-semibold text-slate-800">
+                    {confirmation.pickupLocation || "—"} → {confirmation.deliveryLocation || "—"}
+                  </span>
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-3 space-y-1.5">
+                <p className="text-[10px] uppercase font-bold text-slate-400">Vehicle & freight</p>
+                <p>
+                  <span className="text-slate-500">Vehicle:</span>{" "}
+                  <span className="font-semibold text-slate-800">
+                    {confirmation.vehicleNo}
+                    {confirmation.vehicleType ? ` · ${confirmation.vehicleType}` : ""}
+                  </span>
+                </p>
+                <p>
+                  <span className="text-slate-500">Driver:</span>{" "}
+                  <span className="font-semibold text-slate-800">
+                    {confirmation.driverName || "—"}
+                    {confirmation.driverMobile ? ` · ${confirmation.driverMobile}` : ""}
+                  </span>
+                </p>
+                <p>
+                  <span className="text-slate-500">Freight / Advance / Balance:</span>{" "}
+                  <span className="font-semibold text-slate-800">
+                    ₹{confirmation.freight} / ₹{confirmation.advanceAmt} / ₹{confirmation.balanceAmt}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            {confirmation.dockets.length > 0 && (
+              <div className="overflow-x-auto border border-slate-200 rounded-md">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-600">
+                      <th className="text-left px-3 py-2 border-b">#</th>
+                      <th className="text-left px-3 py-2 border-b">Docket No</th>
+                      <th className="text-left px-3 py-2 border-b">Consignor</th>
+                      <th className="text-left px-3 py-2 border-b">Consignee</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {confirmation.dockets.map((d, i) => (
+                      <tr key={d.docketNo} className="odd:bg-white even:bg-slate-50">
+                        <td className="px-3 py-2 border-b text-slate-500">{i + 1}</td>
+                        <td className="px-3 py-2 border-b font-mono font-semibold text-blue-700">
+                          {d.docketNo}
+                        </td>
+                        <td className="px-3 py-2 border-b">{d.consignorName || "—"}</td>
+                        <td className="px-3 py-2 border-b">{d.consigneeName || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <p className="text-xs text-slate-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
+              {confirmation.message}. Dockets now appear on Bill Generation — upload POD before confirming
+              the bill.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(confirmation.tripSheetNo);
+                    toast.success(`Copied ${confirmation.tripSheetNo}`);
+                  } catch {
+                    toast.error("Unable to copy");
+                  }
+                }}
+                className="h-9 px-3 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50"
+              >
+                Copy Trip Sheet No
+              </button>
+              <button
+                type="button"
+                onClick={startNewSheet}
+                className="h-9 px-3 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" /> Prepare Another
+              </button>
+              <Link
+                href="/dashboard/operations/tripsheets/prepare"
+                className="h-9 px-3 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 inline-flex items-center"
+              >
+                View Loading Slips
+              </Link>
+              <Link
+                href="/dashboard/finance/customer-billing/transport-bill"
+                className="h-9 px-4 rounded-lg bg-[#0171d3] text-white text-xs font-semibold hover:bg-[#015fae] inline-flex items-center gap-1.5"
+              >
+                <Truck className="w-3.5 h-3.5" /> Go to Bill Generation
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 pb-16 max-w-7xl mx-auto">
       <PageHeader
         moduleCode="C709"
         title="Prepare Trip Sheet"
         subtitle="Operations · Freight & Vehicle Management · Prepare Loading Slip"
-actions={
+        actions={
           <Link
             href="/dashboard/operations/tripsheets/prepare"
             className="px-3 py-1.5 text-xs text-slate-700 bg-white hover:bg-slate-50 rounded-lg border border-slate-200 font-medium inline-flex items-center gap-1.5"
@@ -303,14 +552,6 @@ actions={
         >
           {feedback.type === "success" ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
           <span>{feedback.message}</span>
-          {feedback.type === "success" && (
-            <Link
-              href="/dashboard/finance/customer-billing/transport-bill"
-              className="ml-auto underline text-green-800"
-            >
-              Go to Bill Generation →
-            </Link>
-          )}
         </div>
       )}
 

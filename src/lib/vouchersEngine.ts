@@ -176,14 +176,29 @@ export async function listVendorsForVouchers() {
   return rows.map((v: any) => {
     const code = String(v.vendorCode || v.code || "").trim();
     const name = String(v.name || v.vendorName || "Vendor").trim();
-    return { code, name, label: code ? `${code} - ${name}` : name, entity: "Vendor" as const };
+    return {
+      code,
+      name,
+      label: code ? `${code} - ${name}` : name,
+      entity: "Vendor" as const,
+      gstin: String(v.gstNo || v.gstin || "").trim(),
+      city: String(v.city || v.locationName || "").trim(),
+      pan: String(v.pan || "").trim()
+    };
   });
 }
 
 export async function listPaidToMaster() {
   const vendors = await listVendorsForVouchers();
-  const parties: { code: string; name: string; label: string; entity: "Vendor" | "Customer" | "Staff" }[] =
-    vendors.map((v) => ({ ...v, entity: "Vendor" as const }));
+  const parties: {
+    code: string;
+    name: string;
+    label: string;
+    entity: "Vendor" | "Customer" | "Staff";
+    gstin?: string;
+    city?: string;
+    pan?: string;
+  }[] = vendors.map((v) => ({ ...v, entity: "Vendor" as const }));
 
   const { Customer } = await import("@/models/Customer");
   const { Employee } = await import("@/models/Employee");
@@ -200,7 +215,10 @@ export async function listPaidToMaster() {
       code,
       name,
       label: code ? `${code} - ${name}` : name,
-      entity: "Customer"
+      entity: "Customer",
+      gstin: String(c.gstin || c.gstNo || "").trim(),
+      city: String(c.city || "").trim(),
+      pan: String(c.pan || "").trim()
     });
   }
   for (const e of employees as any[]) {
@@ -211,7 +229,10 @@ export async function listPaidToMaster() {
       code,
       name,
       label: code ? `${code} - ${name}` : name,
-      entity: "Staff"
+      entity: "Staff",
+      gstin: "",
+      city: String(e.city || e.branch || "").trim(),
+      pan: String(e.pan || "").trim()
     });
   }
   return parties;

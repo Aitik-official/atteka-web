@@ -4,14 +4,14 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   Ban,
-  Calendar,
   CheckCircle2,
-  ChevronDown,
   Copy,
   FileText,
   Pencil,
   Plus,
-  Table2
+  Search,
+  Table2,
+  X
 } from "lucide-react";
 import { toast } from "@/lib/toastBus";
 import { ListToolbar } from "@/components/common/ListToolbar";
@@ -38,6 +38,9 @@ type PaidToParty = {
   name: string;
   label: string;
   entity: "Vendor" | "Customer" | "Staff";
+  gstin?: string;
+  city?: string;
+  pan?: string;
 };
 
 type Lists = {
@@ -76,18 +79,6 @@ type ColKey = (typeof COLS)[number]["key"];
 
 function toInputDate(d: Date) {
   return d.toISOString().slice(0, 10);
-}
-
-function daysAgo(n: number) {
-  const d = new Date();
-  d.setDate(d.getDate() - n);
-  return d;
-}
-
-function formatLong(iso: string) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 }
 
 function fmtAmt(n: number) {
@@ -187,9 +178,7 @@ const emptyForm = () => ({
 
 export default function DebitVoucherPage() {
   const [step, setStep] = useState<"filter" | "report" | "form">("filter");
-  const [fromDate, setFromDate] = useState(toInputDate(daysAgo(6)));
-  const [toDate, setToDate] = useState(toInputDate(new Date()));
-  const [showDates, setShowDates] = useState(false);
+  const [voucherDateFilter, setVoucherDateFilter] = useState(toInputDate(new Date()));
   const [voucherType, setVoucherType] = useState("");
   const [voucherNumber, setVoucherNumber] = useState("");
   const [documentNumber, setDocumentNumber] = useState("");
@@ -224,7 +213,14 @@ export default function DebitVoucherPage() {
   const [accountBrowseOpen, setAccountBrowseOpen] = useState(false);
   const [accountBrowseStep, setAccountBrowseStep] = useState<"groups" | "list">("groups");
   const [selectedGroups, setSelectedGroups] = useState<AccountGroup[]>(["ALL"]);
+  const [accountSearch, setAccountSearch] = useState("");
   const [paidToSelect, setPaidToSelect] = useState("");
+  const [paidToLookupOpen, setPaidToLookupOpen] = useState(false);
+  const [paidToSearch, setPaidToSearch] = useState("");
+  const [paidToEntityFilter, setPaidToEntityFilter] = useState<"All" | "Vendor" | "Customer" | "Staff">(
+    "All"
+  );
+  const [paidToManualMode, setPaidToManualMode] = useState(false);
   const [successModal, setSuccessModal] = useState<{ voucherNumber: string; row: VoucherRow } | null>(
     null
   );
@@ -252,8 +248,6 @@ export default function DebitVoucherPage() {
       .catch(() => {});
   }, []);
 
-  const dateRangeLabel = `${formatLong(fromDate)} - ${formatLong(toDate)}`;
-
   const taxSync = useMemo(() => {
     const base = Number(form.baseAmount || 0);
     const igstAmt = form.ratesAdjustable
@@ -279,8 +273,8 @@ export default function DebitVoucherPage() {
     setLoading(true);
     try {
       const params = new URLSearchParams({
-        from: fromDate,
-        to: toDate,
+        from: voucherDateFilter,
+        to: voucherDateFilter,
         voucherType,
         voucherNumber: voucherNumber.trim(),
         documentNumber: documentNumber.trim()
@@ -365,25 +359,66 @@ export default function DebitVoucherPage() {
   const applyPaidToMaster = (value: string) => {
     setPaidToSelect(value);
     if (!value) {
+      setPaidToManualMode(false);
       setFieldClear("paidTo", "");
       setField("partyCode", "");
       setField("entityType", "");
+      setField("gstNo", "");
+      setField("panNo", "");
       return;
     }
     if (value === PAID_TO_OTHER) {
+      setPaidToManualMode(true);
       setFieldClear("paidTo", "");
       setField("partyCode", "");
       return;
     }
     const party = lists.paidToParties.find((p) => p.label === value || p.code === value);
     if (party) {
-      setFieldClear("paidTo", party.name);
-      setField("partyCode", party.code);
-      setField("entityType", party.entity);
+      selectPaidToParty(party);
     } else {
+      setPaidToManualMode(true);
       setFieldClear("paidTo", value);
     }
   };
+
+  const selectPaidToParty = (party: PaidToParty) => {
+    setPaidToManualMode(false);
+    setPaidToSelect(party.label);
+    setFieldClear("paidTo", party.name);
+    setField("partyCode", party.code);
+    setField("entityType", party.entity);
+    if (party.gstin) setField("gstNo", party.gstin);
+    if (party.pan) setField("panNo", party.pan);
+    setPaidToLookupOpen(false);
+    setPaidToSearch("");
+  };
+
+  const openPaidToLookup = () => {
+    setPaidToSearch("");
+    setPaidToEntityFilter("All");
+    setPaidToLookupOpen(true);
+  };
+
+  const filteredPaidToParties = useMemo(() => {
+    const q = paidToSearch.trim().toLowerCase();
+    return lists.paidToParties.filter((p) => {
+      if (paidToEntityFilter !== "All" && p.entity !== paidToEntityFilter) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.code.toLowerCase().includes(q) ||
+        p.label.toLowerCase().includes(q) ||
+        String(p.gstin || "")
+          .toLowerCase()
+          .includes(q) ||
+        String(p.city || "")
+          .toLowerCase()
+          .includes(q) ||
+        p.entity.toLowerCase().includes(q)
+      );
+    });
+  }, [lists.paidToParties, paidToSearch, paidToEntityFilter]);
 
   const openNew = () => {
     const base = emptyForm();
@@ -391,11 +426,17 @@ export default function DebitVoucherPage() {
     if (lists.locations[0]) base.location = lists.locations[0];
     setForm(base);
     setPaidToSelect("");
+    setPaidToManualMode(false);
+    setPaidToLookupOpen(false);
+    setPaidToSearch("");
     setFormMode("new");
     setStep("form");
   };
 
   const openEdit = (r: VoucherRow) => {
+    const match = lists.paidToParties.find(
+      (p) => p.name.toLowerCase() === r.payTo.toLowerCase() || p.label.toLowerCase().includes(r.payTo.toLowerCase())
+    );
     setForm({
       ...emptyForm(),
       predictedVoucherNo: r.voucherNumber,
@@ -404,19 +445,24 @@ export default function DebitVoucherPage() {
       location: r.branch,
       documentNo: r.docRefNo,
       paidTo: r.payTo,
+      partyCode: match?.code || "",
+      entityType: match?.entity || "",
+      gstNo: match?.gstin || "",
+      panNo: match?.pan || "",
       narration: r.narration,
       baseAmount: r.totalAccountedAmount
     });
-    const match = lists.paidToParties.find(
-      (p) => p.name.toLowerCase() === r.payTo.toLowerCase() || p.label.toLowerCase().includes(r.payTo.toLowerCase())
-    );
     setPaidToSelect(match ? match.label : PAID_TO_OTHER);
+    setPaidToManualMode(!match);
     setFormMode("edit");
     setStep("form");
   };
 
   const openCopy = (r: VoucherRow) => {
     const today = toInputDate(new Date());
+    const match = lists.paidToParties.find(
+      (p) => p.name.toLowerCase() === r.payTo.toLowerCase() || p.label.toLowerCase().includes(r.payTo.toLowerCase())
+    );
     setForm({
       ...emptyForm(),
       predictedVoucherNo: lists.predictedVoucherNo || "",
@@ -425,13 +471,15 @@ export default function DebitVoucherPage() {
       location: r.branch,
       documentNo: "",
       paidTo: r.payTo,
+      partyCode: match?.code || "",
+      entityType: match?.entity || "",
+      gstNo: match?.gstin || "",
+      panNo: match?.pan || "",
       narration: r.narration,
       baseAmount: r.totalAccountedAmount
     });
-    const match = lists.paidToParties.find(
-      (p) => p.name.toLowerCase() === r.payTo.toLowerCase() || p.label.toLowerCase().includes(r.payTo.toLowerCase())
-    );
     setPaidToSelect(match ? match.label : PAID_TO_OTHER);
+    setPaidToManualMode(!match);
     setFormMode("copy");
     setStep("form");
     toast.info(`Copied ${r.voucherNumber} — new voucher draft`);
@@ -528,11 +576,23 @@ export default function DebitVoucherPage() {
   };
 
   const filteredAccounts = useMemo(() => {
-    if (selectedGroups.includes("ALL") || selectedGroups.length === 0) return accounts;
-    return accounts.filter((a) =>
-      selectedGroups.some((g) => String(a.group || "").toUpperCase().includes(g))
+    const byGroup =
+      selectedGroups.includes("ALL") || selectedGroups.length === 0
+        ? accounts
+        : accounts.filter((a) =>
+            selectedGroups.some((g) => String(a.group || "").toUpperCase().includes(g))
+          );
+    const q = accountSearch.trim().toLowerCase();
+    if (!q) return byGroup;
+    return byGroup.filter(
+      (a) =>
+        a.code.toLowerCase().includes(q) ||
+        a.name.toLowerCase().includes(q) ||
+        String(a.group || "")
+          .toLowerCase()
+          .includes(q)
     );
-  }, [accounts, selectedGroups]);
+  }, [accounts, selectedGroups, accountSearch]);
 
   const toggleGroup = (g: AccountGroup) => {
     if (g === "ALL") {
@@ -551,6 +611,7 @@ export default function DebitVoucherPage() {
 
   const openAccountBrowse = () => {
     setSelectedGroups(["ALL"]);
+    setAccountSearch("");
     setAccountBrowseStep("groups");
     setAccountBrowseOpen(true);
   };
@@ -619,46 +680,12 @@ export default function DebitVoucherPage() {
           <div className="w-full max-w-md space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">Voucher Date</label>
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setShowDates((v) => !v)}
-                  className="w-full h-10 px-3 border border-blue-300 rounded-lg text-xs text-left bg-white flex items-center gap-2"
-                >
-                  <Calendar className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span className="flex-1 truncate text-slate-700">{dateRangeLabel}</span>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
-                </button>
-                {showDates && (
-                  <div className="absolute z-20 mt-1 w-full bg-white border border-slate-200 rounded-lg shadow-lg p-3 space-y-2">
-                    <div>
-                      <label className="text-[10px] font-semibold text-slate-500 uppercase">From</label>
-                      <input
-                        type="date"
-                        value={fromDate}
-                        onChange={(e) => setFromDate(e.target.value)}
-                        className="w-full h-9 px-2 border border-slate-200 rounded-md text-xs mt-0.5"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] font-semibold text-slate-500 uppercase">To</label>
-                      <input
-                        type="date"
-                        value={toDate}
-                        onChange={(e) => setToDate(e.target.value)}
-                        className="w-full h-9 px-2 border border-slate-200 rounded-md text-xs mt-0.5"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowDates(false)}
-                      className="w-full h-8 bg-blue-600 text-white text-xs font-semibold rounded-md"
-                    >
-                      Apply
-                    </button>
-                  </div>
-                )}
-              </div>
+              <input
+                type="date"
+                value={voucherDateFilter}
+                onChange={(e) => setVoucherDateFilter(e.target.value)}
+                className="w-full h-10 px-3 border border-blue-300 rounded-lg text-xs text-slate-700 bg-white"
+              />
             </div>
 
             <select
@@ -1048,31 +1075,44 @@ export default function DebitVoucherPage() {
                 <label className={labelCls}>
                   Paid To <span className="text-rose-500">*</span>
                 </label>
-                <select
-                  value={paidToSelect}
-                  onChange={(e) => applyPaidToMaster(e.target.value)}
-                  className={`${fieldCls} ${fieldErrors.paidTo ? fieldErrCls : ""}`}
-                  aria-invalid={!!fieldErrors.paidTo}
-                >
-                  <option value="">-- Select from master --</option>
-                  {lists.paidToParties.map((p) => (
-                    <option key={`${p.entity}-${p.code || p.label}`} value={p.label}>
-                      {p.label} ({p.entity})
-                    </option>
-                  ))}
-                  <option value={PAID_TO_OTHER}>Other (type manually)</option>
-                </select>
-                {paidToSelect === PAID_TO_OTHER || (!paidToSelect && form.paidTo) ? (
-                  <input
-                    value={form.paidTo}
-                    onChange={(e) => setFieldClear("paidTo", e.target.value)}
-                    placeholder="Enter Paid To name"
-                    className={`${fieldCls} mt-1.5 ${fieldErrors.paidTo ? fieldErrCls : ""}`}
-                  />
-                ) : null}
-                {paidToSelect && paidToSelect !== PAID_TO_OTHER ? (
-                  <p className="mt-1 text-[11px] text-slate-500 font-semibold">{form.paidTo}</p>
-                ) : null}
+                {paidToManualMode ? (
+                  <div className="space-y-1.5">
+                    <input
+                      value={form.paidTo}
+                      onChange={(e) => setFieldClear("paidTo", e.target.value)}
+                      placeholder="Type vendor / party name"
+                      className={`${fieldCls} ${fieldErrors.paidTo ? fieldErrCls : ""}`}
+                      aria-invalid={!!fieldErrors.paidTo}
+                    />
+                    <button
+                      type="button"
+                      onClick={openPaidToLookup}
+                      className="text-[11px] font-semibold text-[#0171d3] hover:underline"
+                    >
+                      Search directory instead
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={openPaidToLookup}
+                    className={`w-full h-9 px-2.5 border rounded-lg text-xs text-left bg-white flex items-center gap-2 ${
+                      fieldErrors.paidTo
+                        ? "border-rose-400"
+                        : "border-slate-200 hover:border-[#0171d3]"
+                    }`}
+                    aria-invalid={!!fieldErrors.paidTo}
+                  >
+                    <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span className={`flex-1 truncate ${form.paidTo ? "text-slate-800 font-semibold" : "text-slate-400"}`}>
+                      {form.paidTo
+                        ? form.partyCode
+                          ? `${form.partyCode} - ${form.paidTo}`
+                          : form.paidTo
+                        : "Search vendor / party by name, GSTIN, or city…"}
+                    </span>
+                  </button>
+                )}
                 {fieldErrors.paidTo ? (
                   <p className="mt-1 text-[11px] text-rose-600">{fieldErrors.paidTo}</p>
                 ) : null}
@@ -1425,6 +1465,105 @@ export default function DebitVoucherPage() {
         </div>
       )}
 
+      {paidToLookupOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900">Select Paid To</h3>
+                <p className="text-[11px] text-slate-500">
+                  Pick from vendor, customer, or staff directory
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaidToLookupOpen(false)}
+                className="w-7 h-7 rounded-lg hover:bg-slate-200 flex items-center justify-center text-slate-500"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 border-b border-slate-100 space-y-3">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  autoFocus
+                  value={paidToSearch}
+                  onChange={(e) => setPaidToSearch(e.target.value)}
+                  placeholder="Search by company name, GSTIN, or city..."
+                  className="w-full h-9 pl-9 pr-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(["All", "Vendor", "Customer", "Staff"] as const).map((e) => (
+                  <button
+                    key={e}
+                    type="button"
+                    onClick={() => setPaidToEntityFilter(e)}
+                    className={`h-7 px-2.5 rounded-full text-[11px] font-semibold border ${
+                      paidToEntityFilter === e
+                        ? "bg-blue-600 text-white border-blue-600"
+                        : "bg-white text-slate-600 border-slate-200"
+                    }`}
+                  >
+                    {e}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 p-2">
+              {filteredPaidToParties.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-400">No matching parties found.</div>
+              ) : (
+                filteredPaidToParties.map((p) => (
+                  <div
+                    key={`${p.entity}-${p.code || p.label}`}
+                    onClick={() => selectPaidToParty(p)}
+                    className="p-3 hover:bg-blue-50/70 rounded-xl cursor-pointer transition-colors flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-xs text-slate-900 uppercase truncate">{p.name}</p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        {p.code ? `${p.code} · ` : ""}
+                        {p.city ? `${p.city} · ` : ""}
+                        GSTIN: {p.gstin || "N/A"}
+                        {p.entity ? ` · ${p.entity}` : ""}
+                      </p>
+                    </div>
+                    <span className="shrink-0 text-[11px] font-semibold text-blue-600 bg-blue-100/60 px-2.5 py-1 rounded-md">
+                      Select
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="p-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  applyPaidToMaster(PAID_TO_OTHER);
+                  setPaidToLookupOpen(false);
+                }}
+                className="px-3.5 py-1.5 text-xs font-semibold text-[#0171d3] hover:underline"
+              >
+                Type name manually
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaidToLookupOpen(false)}
+                className="px-3.5 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded-lg"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {accountBrowseOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
           <div className="bg-white rounded-sm shadow-xl w-full max-w-sm border border-slate-300 overflow-hidden">
@@ -1465,7 +1604,7 @@ export default function DebitVoucherPage() {
                 </div>
               </div>
             ) : (
-              <div className="max-h-80 overflow-y-auto text-xs">
+              <div className="text-xs">
                 <div className="px-3 py-2 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
                   <button
                     type="button"
@@ -1478,26 +1617,40 @@ export default function DebitVoucherPage() {
                     {selectedGroups.includes("ALL") ? "ALL" : selectedGroups.join(", ")}
                   </span>
                 </div>
-                {filteredAccounts.length === 0 ? (
-                  <p className="py-8 text-center text-slate-400">No accounts in selected groups</p>
-                ) : (
-                  filteredAccounts.map((a) => (
-                    <button
-                      key={a.code}
-                      type="button"
-                      onClick={() => {
-                        setField("accountCode", a.code);
-                        setField("acDescription", a.name);
-                        setAccountBrowseOpen(false);
-                      }}
-                      className="w-full text-left px-4 py-2.5 hover:bg-blue-50 border-b border-slate-50"
-                    >
-                      <span className="font-mono font-semibold text-blue-700">{a.code}</span>
-                      <span className="text-slate-700 ml-2">{a.name}</span>
-                      {a.group ? <span className="text-slate-400 ml-2">· {a.group}</span> : null}
-                    </button>
-                  ))
-                )}
+                <div className="px-3 py-2 border-b border-slate-100">
+                  <input
+                    type="search"
+                    value={accountSearch}
+                    onChange={(e) => setAccountSearch(e.target.value)}
+                    placeholder="Search code, name, or group…"
+                    autoFocus
+                    className="w-full h-9 px-2.5 border border-slate-200 rounded-md text-xs bg-white focus:outline-none focus:border-[#0171d3] focus:ring-2 focus:ring-[#0171d3]/15"
+                  />
+                </div>
+                <div className="max-h-72 overflow-y-auto">
+                  {filteredAccounts.length === 0 ? (
+                    <p className="py-8 text-center text-slate-400">
+                      {accountSearch.trim() ? "No accounts match your search" : "No accounts in selected groups"}
+                    </p>
+                  ) : (
+                    filteredAccounts.map((a) => (
+                      <button
+                        key={a.code}
+                        type="button"
+                        onClick={() => {
+                          setField("accountCode", a.code);
+                          setField("acDescription", a.name);
+                          setAccountBrowseOpen(false);
+                        }}
+                        className="w-full text-left px-4 py-2.5 hover:bg-blue-50 border-b border-slate-50"
+                      >
+                        <span className="font-mono font-semibold text-blue-700">{a.code}</span>
+                        <span className="text-slate-700 ml-2">{a.name}</span>
+                        {a.group ? <span className="text-slate-400 ml-2">· {a.group}</span> : null}
+                      </button>
+                    ))
+                  )}
+                </div>
               </div>
             )}
           </div>

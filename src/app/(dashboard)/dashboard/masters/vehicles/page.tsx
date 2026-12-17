@@ -1,17 +1,21 @@
 "use client";
 
-import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { VehicleMasterPanel } from "@/components/admin/VehicleMasterPanel";
 
-/** Vehicle Master lives under Admin → Operations. */
-export default function VehicleMasterRedirectPage() {
+/** Vehicle Master — reachable from Fleet hub and Admin → Operations. */
+export default function VehicleMasterPage() {
   const router = useRouter();
-  useEffect(() => {
-    router.replace("/dashboard/admin/operations");
-  }, [router]);
+
   return (
-    <div className="p-6 text-xs text-slate-500">
-      Opening Vehicle Master in Operations…
-    </div>
+    <VehicleMasterPanel
+      onBack={() => {
+        if (typeof window !== "undefined" && window.history.length > 1) {
+          router.back();
+          return;
+        }
+        router.push("/dashboard/fleet");
+      }}
+    />
   );
 }
