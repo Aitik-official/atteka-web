@@ -20,10 +20,10 @@ import {
   X
 } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
-import { BILL_FORMATS } from "@/lib/billPrintFormats";
+import { BILL_FORMATS, printCustomerBill } from "@/lib/billPrintFormats";
 import { toast } from "@/lib/toastBus";
 
-type Step = 1 | 2 | 3;
+type Step = 1 | 2 | 3 | 4;
 
 interface CustomChargeColumn {
   id: string;
@@ -166,7 +166,7 @@ export default function TransportBillPage() {
 
   // Step 3 bill fields
   const [manualBillNo, setManualBillNo] = useState("");
-  const [billFormat, setBillFormat] = useState("Ateka Bill Format");
+  const [billFormat, setBillFormat] = useState("Ateka Logistics Customer Bill Format");
   const [partyBillingAddress, setPartyBillingAddress] = useState("");
   const [gstin, setGstin] = useState("");
   const [destinationAddress, setDestinationAddress] = useState("");
@@ -197,6 +197,26 @@ export default function TransportBillPage() {
   const [generating, setGenerating] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [generatedBillNo, setGeneratedBillNo] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<{
+    billNumber: string;
+    message: string;
+    customerName: string;
+    customerGstin: string;
+    partyAddress: string;
+    city: string;
+    billDate: string;
+    billFormat: string;
+    billingBranch: string;
+    collectionBranch: string;
+    sacCode: string;
+    gstPercent: number;
+    cnCount: number;
+    totalFreight: number;
+    taxAmount: number;
+    grandTotal: number;
+    dockets: string[];
+    billPayload: any;
+  } | null>(null);
   const [uploadingPodFor, setUploadingPodFor] = useState<string | null>(null);
   const [podFile, setPodFile] = useState<File | null>(null);
   const [podUploading, setPodUploading] = useState(false);
@@ -823,16 +843,60 @@ export default function TransportBillPage() {
       const data = await res.json();
       if (res.ok && data.success) {
         const billNo = data.data?.billNumber || "";
+        const billedList = chargeRows.map((r) => r.docketNo);
+        const billed = new Set(billedList);
+        const billPayload = {
+          ...(data.data || {}),
+          billNumber: billNo,
+          billDate: billGenerationDate,
+          customerName: billingParty,
+          customerGstin: gstin,
+          partyAddress: partyAddress || partyBillingAddress,
+          destinationAddress,
+          city,
+          sacCode,
+          gstPercent: Number(gstPercent),
+          billingBranch,
+          collectionBranch,
+          remark,
+          billFormat,
+          consignments: billedList,
+          lineItems: chargeRows,
+          customChargeColumns: customColumns,
+          totalFreight: subTotal,
+          taxAmount,
+          igst,
+          cgst,
+          sgst,
+          grandTotal: billAmount
+        };
         setGeneratedBillNo(billNo);
-        setFeedback({
-          type: "success",
-          message: `Transport Bill generated successfully for ${chargeRows.length} CN(s).`
+        setConfirmation({
+          billNumber: billNo,
+          message: `Transport Bill generated successfully for ${chargeRows.length} CN(s).`,
+          customerName: billingParty,
+          customerGstin: gstin,
+          partyAddress: partyAddress || partyBillingAddress,
+          city,
+          billDate: billGenerationDate,
+          billFormat,
+          billingBranch,
+          collectionBranch,
+          sacCode,
+          gstPercent: Number(gstPercent),
+          cnCount: chargeRows.length,
+          totalFreight: subTotal,
+          taxAmount,
+          grandTotal: billAmount,
+          dockets: billedList,
+          billPayload
         });
+        setFeedback(null);
+        setStep(4);
         toast.document(`Transport Bill generated for ${chargeRows.length} CN(s). Keep this number for reference.`, {
           title: "Bill Number",
           code: billNo
         });
-        const billed = new Set(chargeRows.map((r) => r.docketNo));
         setAllConsignments((prev) => prev.filter((c) => !billed.has(c.docketNo)));
         setFilteredDockets((prev) => prev.filter((c) => !billed.has(c.docketNo)));
         setSelectedDockets([]);
@@ -868,13 +932,210 @@ export default function TransportBillPage() {
     year: "numeric"
   })}`;
 
+  const startNewBill = () => {
+    setConfirmation(null);
+    setGeneratedBillNo(null);
+    setFeedback(null);
+    setManualBillNo("");
+    setRemark("");
+    setStep(1);
+  };
+
+  const fmtAmt = (n: number) =>
+    Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  if (step === 4 && confirmation) {
+    return (
+      <div className="space-y-4 pb-16 max-w-4xl mx-auto">
+        <PageHeader
+          moduleCode="C194"
+          title="Bill Confirmed"
+          subtitle="Finance • Customer Billing • Transport Bill"
+          actions={
+            <button
+              type="button"
+              onClick={startNewBill}
+              className="px-3 py-1.5 text-xs text-slate-700 bg-white hover:bg-slate-50 rounded-lg border border-slate-200 font-medium inline-flex items-center gap-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> New Bill
+            </button>
+          }
+        />
+
+        <div className="bg-white border border-slate-200 shadow-sm overflow-hidden rounded-xl">
+          <div className="bg-[#0171d3] text-white px-4 py-3 flex items-center gap-2">
+            <CheckCircle2 className="w-5 h-5" />
+            <h1 className="text-sm font-semibold">Transport Bill Confirmed</h1>
+          </div>
+
+          <div className="p-5 space-y-4">
+            <div className="rounded-md bg-emerald-600 text-white px-4 py-2.5 text-sm font-semibold">
+              Following document has been successfully generated:
+            </div>
+
+            <div className="overflow-x-auto border border-slate-200 rounded-md">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-700">
+                    <th className="text-left px-3 py-2 border-b">Document name</th>
+                    <th className="text-left px-3 py-2 border-b">Document Number</th>
+                    <th className="text-left px-3 py-2 border-b">Bill Date</th>
+                    <th className="text-right px-3 py-2 border-b">CNs</th>
+                    <th className="text-right px-3 py-2 border-b">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="px-3 py-2.5 border-b">Transport Bill</td>
+                    <td className="px-3 py-2.5 border-b font-mono font-bold text-[#0171d3]">
+                      {confirmation.billNumber}
+                    </td>
+                    <td className="px-3 py-2.5 border-b">{confirmation.billDate}</td>
+                    <td className="px-3 py-2.5 border-b text-right font-semibold">
+                      {confirmation.cnCount}
+                    </td>
+                    <td className="px-3 py-2.5 border-b text-right">
+                      <button
+                        type="button"
+                        onClick={() => void printCustomerBill(confirmation.billPayload, confirmation.billFormat)}
+                        className="text-[#0171d3] font-semibold hover:underline text-xs"
+                      >
+                        View | Print
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-lg border border-slate-200 p-3 space-y-1.5">
+                <p className="text-[10px] uppercase font-bold text-slate-400">Billing party</p>
+                <p>
+                  <span className="text-slate-500">Name:</span>{" "}
+                  <span className="font-semibold text-slate-800">{confirmation.customerName}</span>
+                </p>
+                <p>
+                  <span className="text-slate-500">GSTIN:</span>{" "}
+                  <span className="font-semibold text-slate-800">
+                    {confirmation.customerGstin || "—"}
+                  </span>
+                </p>
+                <p>
+                  <span className="text-slate-500">Address:</span>{" "}
+                  <span className="font-semibold text-slate-800">
+                    {confirmation.partyAddress || "—"}
+                  </span>
+                </p>
+                <p>
+                  <span className="text-slate-500">City:</span>{" "}
+                  <span className="font-semibold text-slate-800">{confirmation.city || "—"}</span>
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-3 space-y-1.5">
+                <p className="text-[10px] uppercase font-bold text-slate-400">Bill summary</p>
+                <p>
+                  <span className="text-slate-500">Format:</span>{" "}
+                  <span className="font-semibold text-slate-800">{confirmation.billFormat}</span>
+                </p>
+                <p>
+                  <span className="text-slate-500">Branch:</span>{" "}
+                  <span className="font-semibold text-slate-800">
+                    {confirmation.billingBranch} / {confirmation.collectionBranch}
+                  </span>
+                </p>
+                <p>
+                  <span className="text-slate-500">SAC / GST:</span>{" "}
+                  <span className="font-semibold text-slate-800">
+                    {confirmation.sacCode} · {confirmation.gstPercent}%
+                  </span>
+                </p>
+                <p>
+                  <span className="text-slate-500">Freight / Tax / Total:</span>{" "}
+                  <span className="font-semibold text-slate-800">
+                    ₹{fmtAmt(confirmation.totalFreight)} / ₹{fmtAmt(confirmation.taxAmount)} / ₹
+                    {fmtAmt(confirmation.grandTotal)}
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            {confirmation.dockets.length > 0 && (
+              <div className="overflow-x-auto border border-slate-200 rounded-md">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 text-slate-600">
+                      <th className="text-left px-3 py-2 border-b">#</th>
+                      <th className="text-left px-3 py-2 border-b">Docket No</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {confirmation.dockets.map((d, i) => (
+                      <tr key={d} className="odd:bg-white even:bg-slate-50">
+                        <td className="px-3 py-2 border-b text-slate-500">{i + 1}</td>
+                        <td className="px-3 py-2 border-b font-mono font-semibold text-blue-700">{d}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <p className="text-xs text-slate-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
+              {confirmation.message} Keep bill number{" "}
+              <span className="font-mono font-bold">{confirmation.billNumber}</span> for print, MR
+              entry, and customer follow-up.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(confirmation.billNumber);
+                    toast.success(`Copied ${confirmation.billNumber}`);
+                  } catch {
+                    toast.error("Unable to copy");
+                  }
+                }}
+                className="h-9 px-3 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
+              >
+                <Copy className="w-3.5 h-3.5" /> Copy Bill No
+              </button>
+              <button
+                type="button"
+                onClick={() => void printCustomerBill(confirmation.billPayload, confirmation.billFormat)}
+                className="h-9 px-3 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
+              >
+                <Receipt className="w-3.5 h-3.5" /> View / Print Bill
+              </button>
+              <button
+                type="button"
+                onClick={startNewBill}
+                className="h-9 px-3 rounded-lg border border-slate-300 text-xs font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" /> Generate Another
+              </button>
+              <Link
+                href="/dashboard/finance/customer-billing/view-print-bills"
+                className="h-9 px-4 rounded-lg bg-[#0171d3] text-white text-xs font-semibold hover:bg-[#015fae] inline-flex items-center"
+              >
+                Go to View / Print Bills
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4 pb-16 max-w-7xl mx-auto">
       <PageHeader
         moduleCode="C194"
         title="Transport Bill"
         subtitle="Finance • Customer Billing • BillGenrateStep1.aspx → Docket Select → Confirm Bill Generation"
-actions={
+        actions={
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -917,52 +1178,10 @@ actions={
         ))}
       </div>
 
-      {feedback && (
-        <div
-          className={`p-3.5 rounded-xl text-xs font-semibold flex items-start gap-2 ${
-            feedback.type === "success"
-              ? "bg-green-50 border border-green-200 text-green-700"
-              : "bg-red-50 border border-red-200 text-red-700"
-          }`}
-        >
-          {feedback.type === "success" ? <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" /> : <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />}
-          <div className="flex-1 space-y-2">
-            <span>{feedback.message}</span>
-            {generatedBillNo && feedback.type === "success" && (
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <span className="text-[11px] font-medium text-green-800">Bill Number</span>
-                <code className="px-2.5 py-1 rounded-md bg-white border border-green-200 font-mono text-sm text-slate-900">
-                  {generatedBillNo}
-                </code>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(generatedBillNo);
-                      toast.success(`Bill number ${generatedBillNo} copied to clipboard.`);
-                    } catch {
-                      toast.error("Could not copy. Select and copy the bill number manually.");
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-green-600 hover:bg-green-700 text-white text-[11px] font-bold"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  Copy
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGeneratedBillNo(null);
-                    setStep(1);
-                    setFeedback(null);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-green-300 bg-white text-green-800 text-[11px] font-bold"
-                >
-                  New Bill
-                </button>
-              </div>
-            )}
-          </div>
+      {feedback && feedback.type === "error" && (
+        <div className="p-3.5 rounded-xl text-xs font-semibold flex items-start gap-2 bg-red-50 border border-red-200 text-red-700">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+          <span>{feedback.message}</span>
         </div>
       )}
 

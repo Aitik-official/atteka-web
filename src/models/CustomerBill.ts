@@ -69,7 +69,7 @@ const CustomerBillSchema = new Schema<ICustomerBill>(
     dateFrom: { type: String },
     dateTo: { type: String },
     billType: { type: String, default: "Freight Bill" },
-    billFormat: { type: String, default: "Ateka Bill Format" },
+    billFormat: { type: String, default: "Ateka Logistics Customer Bill Format" },
     topsheetNo: { type: String },
     mrsNo: { type: String },
     mrsDate: { type: Date },

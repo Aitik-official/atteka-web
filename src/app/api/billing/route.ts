@@ -115,7 +115,7 @@ export async function POST(req: NextRequest) {
 
     const resolvedFormat =
       billFormat ||
-      (isRoadCarrier ? "Ateka Road Carrier Bill Format" : "Ateka Bill Format");
+      (isRoadCarrier ? "Ateka Road Carrier Bill Format" : "Ateka Logistics Customer Bill Format");
 
     const billRecord: any = {
       billNumber: String(billNumber).toUpperCase(),

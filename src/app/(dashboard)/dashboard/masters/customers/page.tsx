@@ -77,7 +77,7 @@ const INITIAL_FORM: CustomerFormData = {
   creditPeriod: 30,
   contract: "Standard",
   skipPod: false,
-  billFormat: "Ateka Bill Format",
+  billFormat: "Ateka Logistics Customer Bill Format",
   address: "",
   city: "",
   pinCode: "",
@@ -227,7 +227,7 @@ export default function CustomerMasterPage() {
       creditPeriod: cust.creditPeriod || 30,
       contract: cust.contract || "Standard",
       skipPod: Boolean(cust.skipPod),
-      billFormat: cust.billFormat || "Ateka Bill Format",
+      billFormat: cust.billFormat || "Ateka Logistics Customer Bill Format",
       address: cust.address || "",
       city: cust.city || "",
       pinCode: cust.pinCode || cust.pincode || "",
@@ -957,7 +957,7 @@ actions={
 
                     {/* Bill Format */}
                     <td className="py-2.5 px-3.5 text-slate-700 text-[11px]">
-                      {c.billFormat || "Ateka Bill Format"}
+                      {c.billFormat || "Ateka Logistics Customer Bill Format"}
                     </td>
 
                     {/* Active */}
@@ -1065,7 +1065,7 @@ actions={
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-50">
                   <span className="text-slate-500">Bill Format:</span>
-                  <span className="font-semibold text-slate-800">{dashboardCustomer.billFormat || "Ateka Bill Format"}</span>
+                  <span className="font-semibold text-slate-800">{dashboardCustomer.billFormat || "Ateka Logistics Customer Bill Format"}</span>
                 </div>
                 <div className="flex justify-between py-1 border-b border-slate-50">
                   <span className="text-slate-500">Primary Contact & Phone:</span>
